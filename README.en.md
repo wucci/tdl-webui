@@ -4,7 +4,7 @@
 
 A **local web dashboard** built around [iyear/tdl](https://github.com/iyear/tdl) (Telegram Downloader). It gives you a three-pane chat-like interface to browse chats, preview images/videos, download selected or bulk media, auto-follow new messages, capture `t.me` links from the clipboard, and browse your local media library.
 
-> **Unofficial third-party wrapper**: This project is not affiliated with Telegram or the author of `iyear/tdl`. It drives the `tdl` binary as a child process. **The `tdl` executable is NOT bundled in this repository.**
+> **Unofficial third-party wrapper**: This project is not affiliated with Telegram or the author of `iyear/tdl`. It drives the `tdl` binary as a child process. The repository root **bundles the official, unmodified `tdl.exe`** (v0.20.4, SHA-256 verified), and GitHub Releases also provides a Windows zero-setup bundle that includes the official Node.js `node.exe` runtime.
 
 ## ✨ Features
 
@@ -36,49 +36,40 @@ See [docs/SECURITY.md](docs/SECURITY.md) for the full security model (Chinese).
 
 ## 🚀 Quick Start (Windows)
 
-### Prerequisites
+### Option A — Zero-setup portable bundle (Recommended for non-developers)
 
-- **Node.js** 18+ (tested on Node 22 LTS): https://nodejs.org/ — or drop a portable `node.exe` into the project folder.
-- **tdl** binary (tested against `v0.20.4`): download from https://github.com/iyear/tdl/releases and verify its SHA-256 against the release `checksums.txt`.
-- **Git for Windows**: https://git-scm.com/download/win — needed for `winpty.exe` if you want to log in from the web UI.
-- Network access to Telegram DCs (a working proxy configured in the UI if your network blocks direct Telegram connections).
+1. Open **Releases**: https://github.com/wucci/tdl-webui/releases and download `tdl-webui-v0.1.0-win-x64.zip`.
+2. Extract to any folder (avoid admin-only system folders).
+3. Double-click **`start.bat`**. It opens http://127.0.0.1:8787 in your browser automatically.
 
-### Steps
+The ZIP bundles checksum-verified official `node.exe` (Node.js v22.23.4) and `tdl.exe` (tdl v0.20.4). **You do NOT need to install Node.js, download tdl, or install Git.**
 
-1. **Clone the repository**
+### Option B — From source
 
-   ```bash
-   git clone https://github.com/wucci/tdl-webui.git
-   cd tdl-webui
-   ```
+`git clone` already includes the official `tdl.exe` in the root folder. You only need **Node.js 18+** (22 LTS recommended):
 
-2. **Locate `tdl`**
+```bash
+git clone https://github.com/wucci/tdl-webui.git
+cd tdl-webui
+node server.js
+```
 
-   Either place `tdl.exe` in the project directory (next to `server.js`) or its parent directory, make sure `tdl` is on `PATH`, or set `TDL_PATH` explicitly:
+Or double-click `start.bat` (it prefers a local `node.exe` if present, then system `node`).
 
-   ```powershell
-   $env:TDL_PATH = "D:\tools\tdl\tdl.exe"
-   # Optional: leave unset or "" for a direct connection. Port 1080 below is only a format example.
-   $env:TDL_PROXY = "socks5://127.0.0.1:1080"
-   ```
+> `start.bat` runs `taskkill /IM tdl.exe /F` by default to clear leftover processes holding session locks (it never touches `Telegram.exe`). Run `set SKIP_TDL_CLEANUP=1` before `start.bat` if you want to preserve other running tdl jobs.
 
-3. **Run**
+### Network / Proxy
 
-   Double-click `start.bat`, or run:
+Your network must be able to reach Telegram servers. Set a proxy in the 「登录 tdl」 modal (format example: `socks5://127.0.0.1:1080` — port `1080` is just an example, use your own proxy port; leave blank for direct connection). Or set `TDL_PROXY` in the environment before starting.
 
-   ```bash
-   node server.js
-   ```
+### Sign in to Telegram
 
-   Then open http://127.0.0.1:8787.
+Click **「登录 tdl」** at the bottom left. You have two options:
 
-   > `start.bat` runs `taskkill /IM tdl.exe /F` by default to clear leftover processes holding session locks (it never touches `Telegram.exe`). Set `SKIP_TDL_CLEANUP=1` first if you have other tdl jobs you want to keep running.
+1. **In-browser modal** (`开始登录`): Drives `tdl login -T code` through `winpty` (auto-detected from Git for Windows if installed).
+2. **「用系统终端登录」 (System terminal button — no Git or winpty needed)**: Opens a native Windows command prompt window running `tdl login -T code` with your configured proxy. Enter your phone number, code and optional 2FA directly there. Once login finishes, the server detects the completion marker, syncs session copies and refreshes the chat list automatically — no restart required.
 
-4. **Sign in from the UI**
-
-   Click **「登录 tdl」** at the bottom left. Enter your proxy first if required (leave blank for direct connection), click **开始登录**, and provide your international phone number (`+country code...`), verification code and 2FA password if prompted.
-
-   Alternatively, run `tdl login -T code` once in a terminal (with your proxy flag if needed) and then start this server so it copies the session store.
+If prompted by tdl whether to log out the desktop session, choose **No**.
 
 ## ⚙️ Environment Variables
 
@@ -99,21 +90,25 @@ Node.js does **not** auto-load `.env` files here; set variables in your shell be
 
 ```text
 server.js          HTTP server, tdl process orchestration, session sync, Range proxy
-start.bat          Windows launcher (ASCII-only)
+tdl.exe            Bundled official tdl v0.20.4 (SHA-256 verified)
+start.bat          Windows launcher (ASCII-only; prefers local node.exe, then system Node)
 clipwatch.ps1      PowerShell clipboard reader (Base64 lines on stdout)
 public/            Frontend (index.html, app.js, style.css)
 docs/              Configuration, API and security documentation (Chinese)
 LICENSE            GNU AGPL v3
+LICENSES/          Node.js license text (for the portable Release bundle)
+THIRD_PARTY_NOTICES.md  Provenance, versions, SHA-256 hashes and source links for bundled binaries
 ```
 
 Runtime-generated folders (`data/`, `storages/`, `downloads/`) are gitignored and must never be committed.
 
 ## 🧪 Platform Notes & Known Limitations
 
-- **Windows-first**: Web login (`winpty`), clipboard capture (PowerShell `Get-Clipboard`), Explorer reveal (`explorer.exe`) and `start.bat` are Windows-specific. Core browsing/downloading may work on other platforms with manual CLI login, but is not officially supported.
+- **Windows-first**: Web login, system-terminal login (`cmd.exe` batch helper), clipboard capture (PowerShell `Get-Clipboard`), Explorer reveal (`explorer.exe`) and `start.bat` are Windows-specific.
+- In-browser modal login uses `winpty` from Git for Windows when present; the **System terminal** login button works on clean Windows machines without Git installed.
 - Some private chats/bots may fail `--serve` preview with `CHAT_ID_INVALID` due to missing peer access-hash caches in tdl; direct download usually still works.
 - Very large or unusual codecs/containers (e.g., non-H.264 MKV) may be limited by browser playback support rather than download support.
 
 ## 📄 License
 
-Licensed under the **GNU Affero General Public License v3.0 only** (see [LICENSE](LICENSE)), matching upstream [iyear/tdl](https://github.com/iyear/tdl). `tdl` is copyrighted by its respective author.
+Licensed under the **GNU Affero General Public License v3.0 only** (see [LICENSE](LICENSE)), matching upstream [iyear/tdl](https://github.com/iyear/tdl). `tdl` is copyrighted by its respective author. The bundled `tdl.exe` and the Release bundle's `node.exe` are unmodified upstream binaries — provenance, exact SHA-256 hashes, corresponding source links and license notices are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1139,7 +1139,7 @@ function spawnLoginProcess(proxy) {
 
 function startLogin(proxyInput) {
   if (login.proc) return { ok: false, error: '登录流程已经开始了：按当前提示继续填写，或先取消再重来' };
-  if (!process.env.TDL_LOGIN_CMD && !WINPTY) return { ok: false, error: '没找到 winpty（Git for Windows 自带），无法在网页里驱动 tdl 登录' };
+  if (!process.env.TDL_LOGIN_CMD && !WINPTY) return { ok: false, error: '没找到 winpty（Git for Windows 组件），可点弹窗左下角「用系统终端登录」完成登录' };
   let proxy = getProxy();
   if (proxyInput !== undefined && proxyInput !== null) {
     const n = normalizeProxy(proxyInput);
@@ -1208,8 +1208,123 @@ function submitLoginInput(raw) {
   return { ok: true };
 }
 
+/* ---------- 系统终端登录回退（不依赖 winpty / Git for Windows） ---------- */
+const TERMINAL_LOGIN_BAT = path.join(DATA, 'terminal-login.cmd');
+const TERMINAL_LOGIN_MARK = path.join(DATA, 'terminal-login.done');
+const terminalLogin = { proc: null, active: false, syncing: false };
+
+function batEscape(v) {
+  return String(v).replace(/%/g, '%%').replace(/"/g, '');
+}
+
+function startTerminalLogin(proxyInput) {
+  if (login.proc) return { ok: false, error: '网页登录正在进行中，请先取消后再用终端登录' };
+  if (terminalLogin.active) return { ok: false, error: '系统终端登录窗口已经打开，请在该窗口完成登录（或先取消）' };
+  let proxy = getProxy();
+  if (proxyInput !== undefined && proxyInput !== null) {
+    const n = normalizeProxy(proxyInput);
+    if (n === null) return { ok: false, error: '代理格式不对，应类似 socks5://127.0.0.1:1080（留空表示直连）' };
+    if (n !== settings.proxy) { settings.proxy = n; saveSettings(); }
+    proxy = n;
+  }
+  try { if (fs.existsSync(TERMINAL_LOGIN_MARK)) fs.unlinkSync(TERMINAL_LOGIN_MARK); } catch (e) {}
+
+  const callKw = /\.(cmd|bat)$/i.test(TDL) ? 'call ' : '';
+  const tdlLine = callKw + '"' + batEscape(TDL) + '" login -T code --storage "type=bolt,path=' + batEscape(MAIN_STORE) + '"' +
+    (proxy ? ' --proxy "' + batEscape(proxy) + '"' : '');
+  const markQ = '"' + batEscape(TERMINAL_LOGIN_MARK) + '"';
+  const bat = [
+    '@echo off',
+    'chcp 65001 >nul',
+    'setlocal',
+    'title tdl Login (Independent Session)',
+    'echo ==========================================================',
+    'echo  Logging in via tdl login -T code (independent session).',
+    'echo  Telegram Desktop is NOT touched. Do NOT log it out.',
+    'echo ==========================================================',
+    'echo.',
+    tdlLine,
+    'set "RC=%ERRORLEVEL%"',
+    `if "%RC%"=="0" echo ok>${markQ}`,
+    'echo.',
+    'if "%RC%"=="0" (echo Done. The browser will sync automatically; you can close this window.) else (echo Login failed or cancelled.)',
+    'pause',
+    '',
+  ].join('\r\n');
+  try { fs.writeFileSync(TERMINAL_LOGIN_BAT, bat, 'utf8'); }
+  catch (e) { return { ok: false, error: '无法写入终端登录脚本：' + e.message }; }
+
+  clearTimeout(login.timer);
+  Object.assign(login, {
+    proc: null, stdin: null, state: 'starting', label: '', hint: '', kind: '', awaiting: false,
+    plain: '', all: '', events: [], startedAt: Date.now(), endedAt: 0, exitCode: null,
+    error: '', errorCode: '', account: '', proxy, seq: login.seq + 1,
+  });
+  pushLoginEvent('info', '已请求打开系统终端登录窗口（不依赖 winpty / Git for Windows）');
+  pushLoginEvent('info', '请在弹出的命令行窗口中输入手机号、验证码与可选 2FA；成功后浏览器自动同步');
+
+  let p;
+  try {
+    p = spawn('cmd.exe', ['/d', '/c', TERMINAL_LOGIN_BAT], { detached: true, stdio: 'ignore', windowsHide: false });
+  } catch (e) {
+    login.state = 'failed';
+    login.error = '无法打开系统终端窗口：' + e.message;
+    pushLoginEvent('error', login.error);
+    return { ok: false, error: login.error };
+  }
+  terminalLogin.proc = p;
+  terminalLogin.active = true;
+  p.on('error', (e) => {
+    terminalLogin.proc = null;
+    terminalLogin.active = false;
+    login.state = 'failed';
+    login.error = '系统终端窗口异常退出：' + e.message;
+    pushLoginEvent('error', login.error);
+  });
+  p.on('close', () => {
+    terminalLogin.proc = null;
+    terminalLogin.active = false;
+    let marked = false;
+    try { marked = fs.existsSync(TERMINAL_LOGIN_MARK); } catch (e) {}
+    if (!marked && login.state === 'starting') {
+      login.state = 'cancelled';
+      login.endedAt = Date.now();
+      login.seq++;
+      pushLoginEvent('info', '终端登录窗口已关闭（未完成登录）');
+    }
+    maybeSyncTerminalLogin();
+  });
+  p.unref();
+  return { ok: true };
+}
+
+async function maybeSyncTerminalLogin() {
+  if (terminalLogin.syncing || login.state === 'success' || login.state === 'cancelled') return;
+  let marked = false;
+  try { marked = fs.existsSync(TERMINAL_LOGIN_MARK); } catch (e) {}
+  if (!marked) return;
+  terminalLogin.syncing = true;
+  terminalLogin.active = false;
+  try {
+    login.account = '';
+    await finishLoginSuccess();
+  } catch (e) {
+    login.state = 'failed';
+    login.error = '终端登录后会话同步失败：' + (e && e.message || e);
+    pushLoginEvent('error', login.error);
+  } finally {
+    terminalLogin.syncing = false;
+  }
+}
+
 function cancelLogin(msg) {
   clearTimeout(login.timer);
+  if (terminalLogin.proc) {
+    const pid = terminalLogin.proc.pid;
+    terminalLogin.proc = null;
+    terminalLogin.active = false;
+    try { spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {}); } catch (e) {}
+  }
   if (!login.proc) {
     if (login.state === 'starting' || login.state === 'waiting' || login.state === 'verifying') login.state = 'cancelled';
     return loginSnapshot();
@@ -1245,6 +1360,7 @@ const server = http.createServer(async (req, res) => {
 
     /* ---- 网页登录 / 代理设置 ---- */
     if (p === '/api/login') {
+      if (terminalLogin.active) maybeSyncTerminalLogin().catch(() => {});
       return json(res, 200, Object.assign({ ok: true }, loginSnapshot()));
     }
 
@@ -1252,6 +1368,13 @@ const server = http.createServer(async (req, res) => {
       const b = await readBody(req);
       const hasProxy = b && Object.prototype.hasOwnProperty.call(b, 'proxy');
       const r = startLogin(hasProxy ? b.proxy : undefined);
+      return json(res, 200, Object.assign({}, loginSnapshot(), { ok: r.ok, error: r.error || '' }));
+    }
+
+    if (p === '/api/login/terminal' && req.method === 'POST') {
+      const b = await readBody(req);
+      const hasProxy = b && Object.prototype.hasOwnProperty.call(b, 'proxy');
+      const r = startTerminalLogin(hasProxy ? b.proxy : undefined);
       return json(res, 200, Object.assign({}, loginSnapshot(), { ok: r.ok, error: r.error || '' }));
     }
 

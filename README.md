@@ -4,7 +4,7 @@
 
 围绕 [iyear/tdl](https://github.com/iyear/tdl)（Telegram Downloader）构建的**本地网页操作台**：用三栏聊天式界面浏览会话、预览图片/视频、挑选或批量下载媒体，并提供自动增量跟进、剪贴板链接捕获和本地已下载库。
 
-> **独立项目声明**：本项目是非官方的第三方 Web UI 封装，通过子进程调用 `tdl`，与 Telegram 官方及 `iyear/tdl` 作者均无隶属关系。仓库内**不包含** `tdl` 二进制文件。
+> **独立项目声明**：本项目是非官方的第三方 Web UI 封装，通过子进程调用 `tdl`，与 Telegram 官方及 `iyear/tdl` 作者均无隶属关系。仓库根目录内置**官方未修改的 `tdl.exe`**（v0.20.4，SHA-256 已核验），GitHub Releases 另提供同时内置 `node.exe` 的 Windows 免安装完整包。
 
 ## ✨ 功能特性
 
@@ -47,57 +47,52 @@ flowchart LR
 
 ## 🚀 快速开始（Windows）
 
-### 前置条件
+### 方式 A：免安装完整包（推荐，Windows 裸机下载即用）
 
-| 依赖 | 要求 | 获取方式 |
-| --- | --- | --- |
-| Node.js | ≥ 18（推荐 22 LTS；已在 v22 下实测） | https://nodejs.org/ （或用便携版放到项目目录命名为 `node.exe`） |
-| tdl | 已实测 `v0.20.4`（其他近期版本理论上兼容） | https://github.com/iyear/tdl/releases |
-| Git for Windows | 提供网页登录所需的 `winpty.exe` | https://git-scm.com/download/win |
-| 网络环境 | 能连接 Telegram DC 的网络或可用代理 | 如在中国大陆等受限网络，请自行配置代理并在网页中填写 |
+适合不想装 Node、也不想单独下载 tdl 的用户：
 
-### 安装步骤
+1. 打开本仓库的 **Releases** 页面（https://github.com/wucci/tdl-webui/releases ），下载 `tdl-webui-v0.1.0-win-x64.zip`。
+2. 解压到任意目录（路径建议不要放在需要管理员权限的系统目录）。
+3. 双击 **`start.bat`**，浏览器会自动打开 `http://127.0.0.1:8787`（如未自动打开，手动访问该地址即可）。
 
-1. **获取本项目代码**
+完整包已内置经官方 SHA-256 校验的 `node.exe`（Node.js v22.23.4）和 `tdl.exe`（tdl v0.20.4），**无需预装 Node.js、无需下载 tdl**。
 
-   ```bash
-   git clone https://github.com/wucci/tdl-webui.git
-   cd tdl-webui
-   ```
+### 方式 B：源码运行（`git clone` 或源码 ZIP）
 
-   或直接下载仓库 ZIP 并解压。
+Git 仓库根目录已内置官方原版 `tdl.exe`，因此只需本机有 **Node.js ≥ 18**（推荐 22 LTS）：
 
-2. **放置 `tdl` 可执行文件**
+```bash
+git clone https://github.com/wucci/tdl-webui.git
+cd tdl-webui
+node server.js
+```
 
-   任选其一：
-   - 把下载并解压出的 `tdl.exe` 放到**项目目录**内（与 `server.js` 同级），或放到**上级目录**；
-   - 已把 `tdl` 加入系统 `PATH`；
-   - 启动前设置环境变量 `TDL_PATH` 指向完整路径（见下文示例）。
+也可以直接双击 `start.bat`（它会优先用项目里的 `node.exe`，其次查找系统 Node）。
 
-   建议对照 Release 页提供的 `checksums.txt` 校验下载的压缩包 SHA-256。下载后先在终端运行 `tdl.exe version` 确认能正常执行。
+> **关于 `start.bat` 的进程清理**：它默认先执行 `taskkill /IM tdl.exe /F` 清理可能锁住会话库的残留进程（不会碰 `Telegram.exe`）。如你正运行其他重要 tdl 任务，请先执行 `set SKIP_TDL_CLEANUP=1` 再运行 `start.bat`。
 
-3. **启动服务**
+### 网络与代理
 
-   - 双击 `start.bat`：自动寻找 `node`、打开浏览器访问 `http://127.0.0.1:8787`。
-     - 默认会先清理残留 `tdl.exe` 进程以防会话库被锁；如想保留其他正在运行的 tdl 任务，请提前执行 `set SKIP_TDL_CLEANUP=1` 再运行 `start.bat`。
-   - 或在命令行运行：
+- 你的网络必须能连接 Telegram 服务器（如在中国大陆等受限网络，请自行准备代理）。
+- 启动后可在「登录 tdl」弹窗里填写代理并保存/测试（格式示例 `socks5://127.0.0.1:1080`，端口改成你自己的；留空表示直连）。代理设置会持久化在本地 `data/settings.json`。
+- 也可以在启动前用环境变量指定（仅示例）：
 
-   ```powershell
-   # 可选：显式指定 tdl 路径和代理（代理示例端口 1080 请替换为你自己的端口）
-   $env:TDL_PATH = "D:\tools\tdl\tdl.exe"
-   $env:TDL_PROXY = "socks5://127.0.0.1:1080"   # 不需要代理则不要设置或设为 ""
-   node server.js
-   ```
+```powershell
+$env:TDL_PROXY = "socks5://127.0.0.1:1080"
+$env:PORT = "8787"
+node server.js
+```
 
-4. **网页登录 Telegram**
+### 登录 Telegram 与日常使用
 
-   打开 `http://127.0.0.1:8787` → 点击左下角 **「登录 tdl」**：
-   - 如果需要代理，在弹窗里填写你的代理地址（格式示例 `socks5://127.0.0.1:1080`；留空为直连），可点「测试」检查 TCP 端口连通性，再点「保存」。
-   - 点「开始登录」，依次输入带国家区号的手机号、Telegram App 内收到的验证码，以及（如开启过）两步验证密码。
-   - 出现「登录成功」后，左侧会自动读取会话列表。
-   - 如果也想用命令行预先登录主库，可在项目目录外执行 `tdl login -T code`（不要和网页登录同时进行），之后重启本服务同步会话副本。
+打开 `http://127.0.0.1:8787` → 点击左下角 **「登录 tdl」**。两种方式任选其一：
 
-5. **日常使用**
+1. **网页弹窗内直接登录**：先在弹窗里设置/保存代理（可点「测试」检查连通性），点「开始登录」，在网页里填手机号、验证码与可选 2FA。此方式借助 `winpty`（安装了 Git for Windows 时自动找到）。
+2. **用系统终端登录（无需 Git / winpty，任何 Windows 电脑都可用）**：点弹窗左下角 **「用系统终端登录」**，程序会弹出独立的 Windows 命令行窗口运行 `tdl login -T code`（自动带上你刚填写的代理），你在窗口里按提示输入手机号/验证码/2FA 即可。完成后**无需重启**，服务端检测到完成标记会自动同步会话并刷新左侧会话列表。
+
+> 登录时如出现「是否登出桌面版会话」，请选 **No**。本工具使用 `-T code` 创建独立设备会话，不要对你的桌面客户端会话执行登出。
+
+登录后日常使用：
 
    - 左侧点击会话即自动载入（默认最近 200 条，可切换右上角范围；点「载入消息」强制回源刷新）。
    - 点图片/视频卡片进入全屏预览台，点「存这份」只下载这一条；勾选多条后点底部「下载选中」。
@@ -125,10 +120,14 @@ flowchart LR
 ```text
 .
 ├── server.js          # Node 原生 HTTP 服务、tdl 子进程调度、会话副本同步、Range 反代
-├── start.bat          # Windows 一键启动脚本（纯 ASCII，避免编码问题）
+├── tdl.exe            # 内置官方原版 tdl v0.20.4（SHA-256 已核验）
+├── start.bat          # Windows 一键启动脚本（优先用本地 node.exe，回退系统 Node）
 ├── clipwatch.ps1      # Windows 剪贴板轮询脚本（输出 Base64 行给后端）
 ├── package.json       # 仅声明元数据与 check/start 脚本，无第三方依赖
-├── LICENSE            # GNU AGPL v3
+├── LICENSE            # GNU AGPL v3（同时作为上游 tdl 的许可证文本）
+├── LICENSES/
+│   └── Nodejs-LICENSE.txt  # Node.js 许可证声明（用于 Release 免安装包中的 node.exe）
+├── THIRD_PARTY_NOTICES.md  # 内置 tdl / Node 来源、版本、SHA-256 与源码链接
 ├── README.md          # 中文说明
 ├── README.en.md       # English README
 └── docs/
@@ -142,7 +141,7 @@ flowchart LR
 ## ❓ 常见问题排查
 
 **Q1：网页登录提示「没找到 winpty」？**  
-安装 Git for Windows 到默认路径（`C:\Program Files\Git\usr\bin\winpty.exe`），或设置环境变量 `TDL_WINPTY` 指向你的 `winpty.exe`。网页登录使用 `-T code` 交互提示，普通管道会导致 tdl 报 `Incorrect function`，因此必须借助伪终端。
+直接点击登录弹窗左下角的 **「用系统终端登录」** 即可，不需要安装 Git for Windows。只有网页弹窗内嵌登录才依赖 `winpty`（tdl 的交互输入在普通管道下会报 `Incorrect function`，弹窗内嵌模式因此借助伪终端）。
 
 **Q2：提示 `Current database is used by another process` 或会话副本同步失败？**  
 有其他 `tdl.exe` 进程占用了主库或副本库。关闭其他 tdl 命令行任务后重试，或重启本服务（`start.bat` 默认会清理残留 `tdl.exe`）。本服务只复制会话文件，不会结束 `Telegram.exe`。
@@ -168,4 +167,4 @@ flowchart LR
 
 ## 📄 License
 
-本项目采用 **GNU Affero General Public License v3.0 only**（见 [LICENSE](LICENSE)），与上游 [iyear/tdl](https://github.com/iyear/tdl) 的许可证保持一致。`tdl` 版权归其原作者所有。
+本项目采用 **GNU Affero General Public License v3.0 only**（见 [LICENSE](LICENSE)），与上游 [iyear/tdl](https://github.com/iyear/tdl) 的许可证保持一致。内置的 `tdl.exe` 与免安装包内的 `node.exe` 均为未经修改的官方二进制，其版本、SHA-256、对应源码链接和许可证说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。`tdl` 版权归其原作者所有，Node.js 版权归其贡献者所有。

@@ -27,6 +27,10 @@ npm run check
 
 如需添加测试夹具，请使用**纯合成数据**（例如虚构的 `chatId: "10001"`、标题 `Demo Channel`、文件大小和日期固定值）。
 
+### 关于内置二进制
+
+仓库根目录有意跟踪了官方原版 `tdl.exe`（方便克隆即用）。升级该文件时，必须下载上游 Release 官方压缩包、核对官方 `tdl_checksums.txt` 中的 SHA-256 后再解压替换，并同步更新 `THIRD_PARTY_NOTICES.md` 中的版本、哈希与源码链接。绝不要把本地运行过、周围带有 `storages/` 或 `~/.tdl` 会话数据的目录直接打包进仓库。`node.exe` 不入库，仅在发布 Release 免安装 ZIP 时注入官方发行版。
+
 ## 代码风格
 
 - 保持零第三方 npm 依赖（当前直接使用 Node 内置 `http`/`fs`/`child_process` 等模块）。

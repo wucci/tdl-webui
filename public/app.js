@@ -1400,6 +1400,11 @@ function renderLogin(s) {
   start.disabled = st === 'starting';
   start.textContent = st === 'starting' ? '连接中…' : (st === 'failed' || st === 'cancelled' ? '重新开始' : '开始登录');
   cancel.classList.toggle('hidden', !busy);
+  const termBtn = $('#lgTerminal');
+  if (termBtn) {
+    termBtn.classList.toggle('hidden', st === 'waiting' || st === 'verifying' || st === 'success');
+    termBtn.disabled = st === 'starting';
+  }
   close.textContent = (st === 'success' || (s.loggedIn && st === 'idle')) ? '完成' : '关闭';
 }
 
@@ -1527,6 +1532,22 @@ async function sendLoginInput() {
   applyLogin(r, { skipRender: true });
   renderLogin(r);
   try { inp.focus(); } catch (e) {}
+}
+
+async function startTerminalLoginFlow() {
+  LG.flashErr = '';
+  LG.successHandled = false;
+  const proxy = $('#lgProxy').value.trim();
+  let r;
+  try { r = await api('/api/login/terminal', { proxy }); }
+  catch (e) { r = { ok: false, error: '请求失败：' + e.message }; }
+  if (r && r.state) { applyLogin(r, { skipRender: true }); renderLogin(r); }
+  if (!r || !r.ok) {
+    const msg = (r && r.error) || '启动终端登录失败';
+    toast(msg.slice(0, 80));
+    return;
+  }
+  toast('已打开系统登录窗口，请在新窗口里完成登录；成功后这里自动同步');
 }
 
 async function cancelLoginFlow() {
@@ -1773,6 +1794,7 @@ function bind() {
   $('#lgClose').onclick = closeLogin;
   $('#lgCancel').onclick = cancelLoginFlow;
   $('#lgStart').onclick = startLoginFlow;
+  $('#lgTerminal').onclick = startTerminalLoginFlow;
   $('#lgSend').onclick = sendLoginInput;
   $('#lgInput').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendLoginInput(); }

@@ -25,7 +25,8 @@ Web UI 与后端通过同源 JSON 接口通信。默认基地址：`http://127.0
 | GET | `/api/login` | — | 获取网页登录状态快照（state、step、kind、事件列表、代理等） |
 | POST | `/api/login/start` | `{ "proxy"?: string }` | 启动 `tdl login -T code`（经 `winpty`）。若传 `proxy` 会同时校验并保存代理设置 |
 | POST | `/api/login/input` | `{ "value": string }` | 提交当前等待输入的手机号 / 验证码 / 2FA 密码 |
-| POST | `/api/login/cancel` | `{}` | 取消当前进行中的登录流程 |
+| POST | `/api/login/terminal` | `{ "proxy"?: string }` | 弹出独立 Windows 命令行窗口执行 `tdl login -T code`（不依赖 winpty）；完成标记出现后自动同步会话副本并刷新状态 |
+| POST | `/api/login/cancel` | `{}` | 取消当前进行中的登录流程（同时会清理本工具启动的终端登录进程树） |
 | POST | `/api/proxy` | `{ "proxy": string }` | 校验并保存代理；留空表示直连。变更时会重启内部串流进程并清空会话缓存 |
 | POST | `/api/proxy/test` | `{ "proxy": string }` | 对代理 host:port 做 TCP 连通性测试（超时 3.5 秒），不发送 Telegram 流量 |
 

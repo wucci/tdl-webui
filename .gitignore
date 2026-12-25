@@ -13,8 +13,9 @@ config.local.json
 settings.json
 
 # Local binaries and release archives
+# Root tdl.exe is an intentional, checksum-verified official binary; ignore stray copies in subdirs.
 node.exe
-tdl.exe
+*/tdl.exe
 tdl
 *.zip
 *.7z

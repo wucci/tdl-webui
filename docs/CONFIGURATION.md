@@ -70,7 +70,7 @@ TDL_PATH=/path/to/tdl TDL_PROXY="" PORT=8787 node server.js
 
 当前版本按 **Windows 桌面环境**设计与实测：
 
-- 网页登录依赖 Windows 版 Git for Windows 自带的 `winpty.exe`（其他平台通常使用 Python `pty` 或系统 `script`，本项目尚未适配）。
+- 网页弹窗内登录依赖 Git for Windows 自带的 `winpty.exe`；**未安装 Git for Windows 时**，可直接使用登录弹窗中的「用系统终端登录」，它会调用原生 Windows 命令行窗口完成 `tdl login -T code` 并自动同步会话。
 - 剪贴板捕获依赖 Windows PowerShell `Get-Clipboard`。
 - 「在文件夹中显示」调用 `explorer.exe`。
 - `start.bat` 为 Windows 批处理脚本。

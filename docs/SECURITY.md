@@ -23,6 +23,7 @@
 - 网页登录通过 Git for Windows 自带的 `winpty.exe` 驱动 `tdl login -T code`，创建独立 Telegram 会话。
 - 之所以不默认复用 Telegram Desktop 的 `tdata` 授权密钥，是因为桌面客户端与 tdl 同时共用同一 `auth_key` 时可能发生更新序列冲突（实测出现桌面端 `CLIENT_RESPONSE_PARSE_FAILED`）。验证码登录相当于新增一台设备，互不影响。
 - 手机号、验证码和两步验证密码通过本地 HTTP POST 传给本机服务，再写入 tdl 进程的标准输入。验证码与密码在事件回显中会被掩码替换。
+- 也可以选择「用系统终端登录」（或本机未安装 winpty 时）：服务端会在 `data/` 下生成一次性启动脚本 `terminal-login.cmd` 并打开独立 Windows 命令行窗口运行 `tdl login -T code`（命令中带上当前代理与 `--storage` 路径）。手机号/验证码直接由你在该控制台输入，**不经过本服务 HTTP 接口**。登录成功后窗口脚本写出完成标记 `terminal-login.done`，服务端据此同步会话副本。这些临时文件都在已被 `.gitignore` 忽略的 `data/` 内。
 - 调试环境变量 `TDL_LOGIN_CMD` 会用任意自定义命令替换 `tdl` 登录进程，**仅在本地开发测试时设置**，日常运行请不要配置它。
 
 ## 4. 代理与日志隐私
