@@ -51,7 +51,7 @@ flowchart LR
 
 适合不想装 Node、也不想单独下载 tdl 的用户：
 
-1. 打开本仓库的 **Releases** 页面（https://github.com/wucci/tdl-webui/releases ），下载 `tdl-webui-v0.1.0-win-x64.zip`。
+1. 打开本仓库的 **Releases** 页面（https://github.com/wucci/tdl-webui/releases ），下载 `tdl-webui-v0.1.1-win-x64.zip`。
 2. 解压到任意目录（路径建议不要放在需要管理员权限的系统目录）。
 3. 双击 **`start.bat`**，浏览器会自动打开 `http://127.0.0.1:8787`（如未自动打开，手动访问该地址即可）。
 
@@ -101,14 +101,16 @@ node server.js
 
 ## ⚙️ 配置一览
 
-所有环境变量都**不会**从 `.env` 文件自动读取；需要在启动前 export / `set` / `$env:` 设置。`.env.example` 仅作速查模板。
+**所有环境变量都是可选的：不设任何环境变量也能直接启动**（`tdl.exe` 已内置在仓库根目录/完整包内，会自动识别）。日常改代理、下载目录等，直接在网页里修改并保存即可，无需重启前敲命令。
 
-| 环境变量 | 默认值 | 用途 |
+只有想临时改端口、换指定 tdl 路径或覆盖默认值时，才需要在启动 `node server.js` 前设置环境变量（项目**不会自动读取 `.env` 文件**，`.env.example` 仅作速查模板）。
+
+| 环境变量（均可选） | 默认值 | 用途与优先级 |
 | --- | --- | --- |
 | `PORT` | `8787` | Web UI 端口（仅监听 `127.0.0.1`） |
 | `TDL_SERVE_PORT` | `8081` | 内部媒体流服务端口 |
-| `TDL_PATH` | 自动查找同级/上级/PATH | `tdl` 可执行文件路径 |
-| `TDL_PROXY` | `""`（直连） | 全局默认代理；网页保存的 `data/settings.json` 优先级更高 |
+| `TDL_PATH` | 自动找到内置 `./tdl.exe` | 仅想指定其他位置的 tdl 时才需设置；优先级：`TDL_PATH`（须真实存在）> 项目目录 `./tdl.exe` > 上级目录 `../tdl.exe` > 系统 `PATH` |
+| `TDL_PROXY` | `""`（直连） | 首次启动的初始代理。一旦在网页里保存过代理，`data/settings.json` 在重启后优先级更高 |
 | `TDL_MAIN_STORE` | `~/.tdl/data` | 主会话库存目录 |
 | `TDL_DOWNLOAD_DIR` | `./downloads` | 默认下载目录（网页里设置后会覆盖） |
 | `TDL_WINPTY` | 自动查找 Git for Windows | 指定 `winpty.exe` 路径 |

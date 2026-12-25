@@ -38,7 +38,7 @@ See [docs/SECURITY.md](docs/SECURITY.md) for the full security model (Chinese).
 
 ### Option A — Zero-setup portable bundle (Recommended for non-developers)
 
-1. Open **Releases**: https://github.com/wucci/tdl-webui/releases and download `tdl-webui-v0.1.0-win-x64.zip`.
+1. Open **Releases**: https://github.com/wucci/tdl-webui/releases and download `tdl-webui-v0.1.1-win-x64.zip`.
 2. Extract to any folder (avoid admin-only system folders).
 3. Double-click **`start.bat`**. It opens http://127.0.0.1:8787 in your browser automatically.
 
@@ -73,14 +73,16 @@ If prompted by tdl whether to log out the desktop session, choose **No**.
 
 ## ⚙️ Environment Variables
 
-Node.js does **not** auto-load `.env` files here; set variables in your shell before starting. `.env.example` is provided as a reference snippet.
+**All environment variables are optional — you can start without setting any of them** (`tdl.exe` is bundled and auto-detected). For daily settings like proxy and download folder, prefer changing them in the web UI and saving; they persist locally.
 
-| Variable | Default | Purpose |
+Set variables in your shell *only* when you want to override a default at launch. Node.js does **not** auto-load `.env` files here; `.env.example` is only a reference snippet.
+
+| Variable (all optional) | Default | Purpose & precedence |
 | --- | --- | --- |
 | `PORT` | `8787` | Web UI port (bound to `127.0.0.1`) |
 | `TDL_SERVE_PORT` | `8081` | Internal `tdl dl --serve` port |
-| `TDL_PATH` | Auto-detect `./`, `../`, then `PATH` | Path to the `tdl` executable |
-| `TDL_PROXY` | `""` (direct) | Proxy for tdl commands. Saved UI settings in `data/settings.json` override this after first save |
+| `TDL_PATH` | Bundled `./tdl.exe` auto-detected | Only needed to use a tdl binary elsewhere. Priority: `TDL_PATH` (if file exists) > `./tdl.exe` > `../tdl.exe` > `PATH` |
+| `TDL_PROXY` | `""` (direct) | Initial proxy on first start. Once proxy is saved via the UI, `data/settings.json` takes precedence on subsequent restarts |
 | `TDL_MAIN_STORE` | `~/.tdl/data` | Main tdl session directory |
 | `TDL_DOWNLOAD_DIR` | `./downloads` | Default download folder |
 | `TDL_WINPTY` | Auto-detect Git for Windows | Explicit path to `winpty.exe` |
