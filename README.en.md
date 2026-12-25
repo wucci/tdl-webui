@@ -38,7 +38,7 @@ See [docs/SECURITY.md](docs/SECURITY.md) for the full security model (Chinese).
 
 ### Option A — Zero-setup portable bundle (Recommended for non-developers)
 
-1. Open **Releases**: https://github.com/wucci/tdl-webui/releases and download `tdl-webui-v0.1.1-win-x64.zip`.
+1. Open **Releases**: https://github.com/wucci/tdl-webui/releases and download `tdl-webui-v0.1.2-win-x64.zip`.
 2. Extract to any folder (avoid admin-only system folders).
 3. Double-click **`start.bat`**. It opens http://127.0.0.1:8787 in your browser automatically.
 

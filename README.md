@@ -51,7 +51,7 @@ flowchart LR
 
 适合不想装 Node、也不想单独下载 tdl 的用户：
 
-1. 打开本仓库的 **Releases** 页面（https://github.com/wucci/tdl-webui/releases ），下载 `tdl-webui-v0.1.1-win-x64.zip`。
+1. 打开本仓库的 **Releases** 页面（https://github.com/wucci/tdl-webui/releases ），下载 `tdl-webui-v0.1.2-win-x64.zip`。
 2. 解压到任意目录（路径建议不要放在需要管理员权限的系统目录）。
 3. 双击 **`start.bat`**，浏览器会自动打开 `http://127.0.0.1:8787`（如未自动打开，手动访问该地址即可）。
 

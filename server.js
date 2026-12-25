@@ -101,23 +101,26 @@ function syncStores(force) {
   try { prev = fs.readFileSync(metaPath, 'utf8').trim(); } catch (e) {}
   const changed = force || prev !== stamp;
 
-  let copied = 0;
+  let copied = 0, failed = 0;
   for (const [role, dir] of Object.entries(STORES)) {
     try {
       fs.mkdirSync(dir, { recursive: true });
       const dst = path.join(dir, 'default');
       if (!changed && fs.existsSync(dst)) continue;
-      // 副本可能被残留的 tdl 进程锁住，先删再复制
-      try { if (fs.existsSync(dst)) fs.unlinkSync(dst); } catch (e) {}
+      // 副本可能被残留的 tdl 进程锁住，先删再复制。
+      // 删除失败必须计入失败：吞掉错误继续 copy 只会报 UNKNOWN，且旧坏副本会继续被使用。
+      try { fs.unlinkSync(dst); } catch (e) { if (e.code !== 'ENOENT') throw e; }
       fs.copyFileSync(src, dst);
       copied++;
     } catch (e) {
+      failed++;
       console.error('[storages] 同步失败 ' + role + ': ' + e.message);
     }
   }
-  if (changed && copied > 0) { try { fs.writeFileSync(metaPath, stamp); } catch (e) {} }
+  // 只有本次该覆盖的全部成功才写指纹；部分失败时保留旧指纹，下次同步继续重试。
+  if (changed && failed === 0) { try { fs.writeFileSync(metaPath, stamp); } catch (e) {} }
   if (copied) console.log('[storages] 已同步会话副本 ' + copied + ' 份（指纹 ' + stamp + '）');
-  return changed;
+  return changed && failed === 0;
 }
 syncStores();
 
@@ -1073,8 +1076,20 @@ async function finishLoginSuccess() {
   // 副本同步完之前不切到 success，避免前端一看到成功就刷新会话、却拿到旧会话副本。
   if (state.serve.proc) { try { state.serve.proc.kill(); } catch (e) {} }
   state.serve = { proc: null, src: null, base: '' };
-  await new Promise((r) => setTimeout(r, 500));
-  syncStores(true);
+  await new Promise((r) => setTimeout(r, 800));
+  // 残留的 tdl 子进程退出时释放 BoltDB 文件锁有延迟，失败时多试几轮。
+  let syncOk = false;
+  for (let i = 0; i < 5 && !syncOk; i++) {
+    syncOk = syncStores(true);
+    if (!syncOk) await new Promise((r) => setTimeout(r, 1000));
+  }
+  if (!syncOk) {
+    login.state = 'failed';
+    login.endedAt = Date.now();
+    login.error = '登录凭证已写入主库，但副本被残留 tdl 进程占用未能更新。请关闭本窗口后用 taskkill /IM tdl.exe /F 清理残留进程，再重启 start.bat（无需重新登录）。';
+    pushLoginEvent('error', login.error);
+    return;
+  }
   loginCache = { at: Date.now(), ok: true, everOk: true };
   state.chatsCache = null;
   exportCache.clear();

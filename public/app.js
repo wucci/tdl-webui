@@ -85,10 +85,14 @@ async function loadChats(force) {
   box.innerHTML = '<div class="side-empty">读取会话列表…（首次连接约 10～30 秒）</div>';
   const r = await api('/api/chats' + (force ? '?force=1' : ''));
   if (!r.ok) {
-    box.innerHTML = '<div class="side-empty">读不到会话。<br>多半是 tdl 未登录，或代理不通。<br><button id="sideLogin">在网页里登录</button></div>';
+    // tdl 报错末尾「- xxx」才是真实原因，前面的 github.com/...(*Client).Run.func3 只是调用栈包装
+    const rawErr = String(r.error || '').replace(/\s+/g, ' ').trim();
+    const dashIdx = rawErr.lastIndexOf(' - ');
+    const brief = (dashIdx >= 0 ? rawErr.slice(dashIdx + 3) : rawErr).slice(0, 120);
+    box.innerHTML = '<div class="side-empty">读不到会话。<br>' + (brief ? ('原因：' + brief.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]))) + '<br>' : '多半是 tdl 未登录，或代理不通。<br>') + '<button id="sideLogin">在网页里登录</button></div>';
     const sb = $('#sideLogin');
     if (sb) sb.onclick = openLogin;
-    toast(r.error ? String(r.error).slice(0, 80) : '会话读取失败');
+    toast(brief ? ('读会话失败：' + brief.slice(0, 60)) : '会话读取失败');
     return;
   }
   state.chats = r.chats || [];
@@ -1216,7 +1220,7 @@ function showLoggedOutHint() {
   const key = 'out|' + proxy;
   if (LG.hintKey === key && $('#hintbar').classList.contains('warn')) return;
   LG.hintKey = key;
-  $('#hintbar').innerHTML = '还没登录 tdl，现在只能看界面、不能下载（' + (proxy ? '代理 ' + escHtml(proxy) : '直连') + '）。'
+  $('#hintbar').innerHTML = '当前未读到会话（登录态未确认），暂不能下载。当前连接设置：' + (proxy ? '代理 ' + escHtml(proxy) : '直连') + '；若已登录过仍出现此提示，多为代理协议/端口不通（如 HTTP 端口误填为 socks5://）。'
     + '点左下角「登录 tdl」在网页里登录（验证码模式，独立会话，不影响桌面版），或直接：'
     + '<button class="hint-login" id="hintLogin">打开登录</button>';
   $('#hintbar').classList.add('warn');
