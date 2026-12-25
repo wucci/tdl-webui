@@ -1,5 +1,7 @@
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
+const t = (key, vars) => window.I18N.t(key, vars);
+const curLang = () => window.I18N.getLang();
 
 const state = {
   chats: [],
@@ -7,6 +9,7 @@ const state = {
   selected: new Set(),
   src: null,
   title: '',
+  lastCount: null,
   pendingChat: null,
   tab: 'jobs',
   clipOn: true,
@@ -32,11 +35,11 @@ function fmtSize(n) {
 }
 
 function fmtDate(ts) {
-  if (!ts) return '未知时间';
+  if (!ts) return t('date.unknown');
   const d = new Date(ts * 1000);
   const now = new Date();
-  if (d.toDateString() === now.toDateString()) return '今天';
-  if (new Date(now.getTime() - 86400000).toDateString() === d.toDateString()) return '昨天';
+  if (d.toDateString() === now.toDateString()) return t('date.today');
+  if (new Date(now.getTime() - 86400000).toDateString() === d.toDateString()) return t('date.yesterday');
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
@@ -66,33 +69,39 @@ function toast(msg) {
 }
 
 async function api(url, body) {
-  const init = body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {};
+  const h = { 'X-Lang': curLang() };
+  const init = body
+    ? { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, h), body: JSON.stringify(body) }
+    : { headers: h };
   const r = await fetch(url, init);
-  try { return await r.json(); } catch (e) { return { ok: false, error: 'bad response' }; }
+  try { return await r.json(); } catch (e) { return { ok: false, error: t('err.badResponse') }; }
 }
 
+let lastStatusVersion = '';
 async function loadStatus() {
   try {
     const s = await api('/api/status');
-    $('#verLine').textContent = 'tdl ' + s.version + ' · 本机运行';
+    lastStatusVersion = s.version || '';
+    $('#verLine').textContent = t('status.line', { version: lastStatusVersion });
   } catch (e) {
-    $('#verLine').textContent = '服务未响应';
+    $('#verLine').textContent = t('status.noResp');
   }
 }
 
 async function loadChats(force) {
   const box = $('#chatList');
-  box.innerHTML = '<div class="side-empty">读取会话列表…（首次连接约 10～30 秒）</div>';
+  box.innerHTML = '<div class="side-empty">' + escHtml(t('chats.loading')) + '</div>';
   const r = await api('/api/chats' + (force ? '?force=1' : ''));
   if (!r.ok) {
     // tdl 报错末尾「- xxx」才是真实原因，前面的 github.com/...(*Client).Run.func3 只是调用栈包装
     const rawErr = String(r.error || '').replace(/\s+/g, ' ').trim();
     const dashIdx = rawErr.lastIndexOf(' - ');
     const brief = (dashIdx >= 0 ? rawErr.slice(dashIdx + 3) : rawErr).slice(0, 120);
-    box.innerHTML = '<div class="side-empty">读不到会话。<br>' + (brief ? ('原因：' + brief.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]))) + '<br>' : '多半是 tdl 未登录，或代理不通。<br>') + '<button id="sideLogin">在网页里登录</button></div>';
+    box.innerHTML = '<div class="side-empty">' + t('chats.loadErr') + (brief ? t('chats.reason', { reason: escHtml(brief) }) : t('chats.loadErrHint'))
+      + '<button id="sideLogin">' + escHtml(t('chats.loginInWeb')) + '</button></div>';
     const sb = $('#sideLogin');
     if (sb) sb.onclick = openLogin;
-    toast(brief ? ('读会话失败：' + brief.slice(0, 60)) : '会话读取失败');
+    toast(brief ? t('chats.toastErr', { err: brief.slice(0, 60) }) : t('chats.toastFail'));
     return;
   }
   state.chats = r.chats || [];
@@ -105,7 +114,7 @@ function renderChats() {
   const q = ($('#chatFilter').value || '').trim().toLowerCase();
   const list = state.chats.filter((c) => !q || c.title.toLowerCase().includes(q));
   const box = $('#chatList');
-  if (!list.length) { box.innerHTML = '<div class="side-empty">没有匹配的会话</div>'; return; }
+  if (!list.length) { box.innerHTML = '<div class="side-empty">' + escHtml(t('chats.noMatch')) + '</div>'; return; }
   box.innerHTML = '';
   list.forEach((c) => {
     const el = document.createElement('div');
@@ -125,13 +134,14 @@ function selectChat(c, el) {
   closeViewer();
   state.pendingChat = c;
   state.messages = [];
+  state.lastCount = null;
   state.selected.clear();
   $('#chatTitle').textContent = c.title;
-  $('#chatMeta').textContent = '正在载入媒体清单…';
+  $('#chatMeta').textContent = t('chats.loadingMeta');
   $('#btnExport').disabled = false;
   const box = $('#stream');
-  box.innerHTML = '<div class="empty"><div class="empty-title">正在载入…</div><div class="empty-sub"></div></div>';
-  box.querySelector('.empty-sub').textContent = '读取「' + c.title + '」的媒体清单…';
+  box.innerHTML = '<div class="empty"><div class="empty-title">' + escHtml(t('chats.loadingTitle')) + '</div><div class="empty-sub"></div></div>';
+  box.querySelector('.empty-sub').textContent = t('chats.loadingSub', { title: c.title });
   updateSelbar();
   doExport();
 }
@@ -144,12 +154,12 @@ let exportTitle = '';
 
 function startExportClock(title) {
   stopExportClock();
-  exportTitle = title || '会话';
+  exportTitle = title || t('msg.session');
   exportT0 = Date.now();
   const tick = () => {
     const s = Math.round((Date.now() - exportT0) / 1000);
-    let msg = '正在读取「' + exportTitle + '」的媒体清单 · 已等待 ' + s + ' 秒';
-    if (s >= 60) msg += '（该会话历史消息多，服务端返回慢，请再等等）';
+    let msg = t('export.progress', { title: exportTitle, s });
+    if (s >= 60) msg += t('export.progressSlow');
     const meta = $('#chatMeta');
     if (meta) meta.textContent = msg;
     const sub = document.querySelector('#stream .empty-sub');
@@ -173,13 +183,13 @@ async function doExport(opt) {
 async function doExportInner(opt) {
   opt = opt || {};
   const c = opt.chat || state.pendingChat;
-  if (!c) { toast('请先在左侧选一个会话，再点「载入消息」'); return { ok: false, error: '未选择会话' }; }
+  if (!c) { toast(t('export.needChat')); return { ok: false, error: t('export.noChatErr') }; }
   if (opt.chat) state.pendingChat = c;
   // 会话切换竞态：快速连点两个会话时，先发的请求可能后返回并覆盖新内容
   const seq = ++state.exportSeq;
   const btn = $('#btnExport');
   btn.disabled = true;
-  btn.textContent = opt.force ? '刷新中…' : '载入中…';
+  btn.textContent = opt.force ? t('export.refreshing') : t('export.loading');
   startExportClock(c.title);
   const mode = $('#rangeSel').value;
   const body = { chatId: c.id, title: c.title };
@@ -190,31 +200,31 @@ async function doExportInner(opt) {
   try {
     r = await api('/api/export', body);
   } catch (e) {
-    r = { ok: false, error: '请求失败：' + (e && e.message || e) };
+    r = { ok: false, error: t('export.reqFail', { msg: (e && e.message) || e }) };
   }
   if (seq !== state.exportSeq) return { ok: false, aborted: true };
   if (!r.ok) {
     stopExportClock();
     btn.disabled = false;
-    btn.textContent = '载入消息';
+    btn.textContent = t('top.export');
     if (r.aborted) return { ok: false, aborted: true }; // 被更晚的会话切换顶掉，交给那次请求渲染
-    toast('导出失败：' + (r.error || '').slice(0, 90));
-    $('#chatMeta').textContent = '载入失败';
+    toast(t('export.toastFail', { err: (r.error || '').slice(0, 90) }));
+    $('#chatMeta').textContent = t('export.metaFail');
     const box = $('#stream');
-    box.innerHTML = '<div class="empty"><div class="empty-title">载入失败</div><div class="empty-sub"></div></div>';
-    box.querySelector('.empty-sub').textContent = String(r.error || '未知错误').slice(0, 300);
-    return { ok: false, error: r.error || '导出失败' };
+    box.innerHTML = '<div class="empty"><div class="empty-title">' + escHtml(t('export.metaFail')) + '</div><div class="empty-sub"></div></div>';
+    box.querySelector('.empty-sub').textContent = String(r.error || t('export.unknownErr')).slice(0, 300);
+    return { ok: false, error: r.error || t('export.fail') };
   }
 
   // 串流进程要连上 Telegram 才能出画面。等它就绪再渲染，
   // 否则图片会全部停在「预览不可用」的占位上，而且不会自己恢复。
-  $('#btnExport').textContent = '启动预览…';
+  $('#btnExport').textContent = t('export.startingPreview');
   const s = await api('/api/serve', { src: r.src }).catch(() => ({ ok: false }));
   if (seq !== state.exportSeq) return { ok: false, aborted: true };
   stopExportClock();
   btn.disabled = false;
-  btn.textContent = '载入消息';
-  if (!s.ok) toast('预览服务未启动：' + String(s.error || '').slice(0, 110));
+  btn.textContent = t('top.export');
+  if (!s.ok) toast(t('export.serveToast', { err: String(s.error || '').slice(0, 110) }));
 
   state.src = r.src;
   state.title = r.title;
@@ -225,15 +235,23 @@ async function doExportInner(opt) {
   return { ok: true, count: r.count, messages: r.messages, cached: !!r.cached };
 }
 
-function applyMessages(msgs, title, count) {
-  state.messages = msgs || [];
-  state.selected.clear();
-  state.sync.newSet = new Set((state.sync.newPendingIds || []).map(String));
-  $('#chatTitle').textContent = title || '会话';
+function updateChatMeta() {
+  const meta = $('#chatMeta');
+  if (!meta) return;
+  if (state.lastCount == null) return;
   const vids = state.messages.filter((m) => m.kind === 'video').length;
   const imgs = state.messages.filter((m) => m.kind === 'image').length;
   const total = state.messages.reduce((a, m) => a + (m.size || 0), 0);
-  $('#chatMeta').textContent = count + ' 条媒体 · 视频 ' + vids + ' · 图片 ' + imgs + ' · 合计 ' + fmtSize(total);
+  meta.textContent = t('meta.summary', { count: state.lastCount, vids, imgs, size: fmtSize(total) });
+}
+
+function applyMessages(msgs, title, count) {
+  state.messages = msgs || [];
+  state.lastCount = count;
+  state.selected.clear();
+  state.sync.newSet = new Set((state.sync.newPendingIds || []).map(String));
+  $('#chatTitle').textContent = title || t('msg.session');
+  updateChatMeta();
   renderStream();
   updateSelbar();
 }
@@ -242,7 +260,7 @@ function renderStream() {
   const box = $('#stream');
   box.innerHTML = '';
   if (!state.messages.length) {
-    box.innerHTML = '<div class="empty"><div class="empty-title">没有媒体</div><div class="empty-sub">该会话在所选范围内没有可下载的视频或图片。</div></div>';
+    box.innerHTML = '<div class="empty"><div class="empty-title">' + escHtml(t('stream.noMediaTitle')) + '</div><div class="empty-sub">' + escHtml(t('stream.noMediaSub')) + '</div></div>';
     return;
   }
   let lastDay = '';
@@ -304,20 +322,20 @@ function renderMsg(m) {
         setTimeout(() => { img.src = mediaUrl(m) + '&r=' + Date.now(); }, 1200 * tries);
         return;
       }
-      media.innerHTML = '<div class="ph">预览不可用 · 点击重试</div>';
+      media.innerHTML = '<div class="ph">' + escHtml(t('media.previewUnavailable')) + '</div>';
       media.querySelector('.ph').style.cursor = 'pointer';
       media.querySelector('.ph').onclick = async (ev) => {
         ev.stopPropagation();
         const ph = media.querySelector('.ph');
-        if (ph) ph.textContent = '重试中…';
+        if (ph) ph.textContent = t('media.retrying');
         const rs = await api('/api/serve', { src: state.src }).catch(() => ({ ok: false }));
         if (rs && rs.ok) { tries = 0; img.src = mediaUrl(m) + '&r=' + Date.now(); media.prepend(img); ph && ph.remove(); }
-        else if (ph) ph.textContent = '预览仍失败：' + String((rs && rs.error) || '服务未就绪').slice(0, 50);
+        else if (ph) ph.textContent = t('media.previewStillFail', { err: String((rs && rs.error) || t('media.serveNotReady')).slice(0, 50) });
       };
     };
     media.appendChild(img);
-    addMediaHint(media, '点击放大');
-    media.title = '点击查看大图';
+    addMediaHint(media, t('media.clickZoom'));
+    media.title = t('media.clickZoomTitle');
     media.onclick = () => openStreamViewer(m);
   } else if (m.kind === 'video') {
     media.classList.add('is-video');
@@ -325,8 +343,8 @@ function renderMsg(m) {
     badge.className = 'play-badge';
     badge.innerHTML = '<i>▶</i>';
     media.appendChild(badge);
-    addMediaHint(media, '点击播放');
-    media.title = '点击在大屏播放';
+    addMediaHint(media, t('media.clickPlay'));
+    media.title = t('media.clickPlayTitle');
     media.onclick = () => openStreamViewer(m);
   }
 
@@ -354,10 +372,10 @@ function renderMsg(m) {
   const isNew = state.sync.newSet && state.sync.newSet.has(String(m.id));
   const tag = document.createElement('span');
   tag.className = 'kind-tag';
-  tag.textContent = m.kind === 'video' ? '视频' : m.kind === 'image' ? '图片' : m.kind === 'audio' ? '音频' : '文件';
+  tag.textContent = t('kind.' + (m.kind === 'video' ? 'video' : m.kind === 'image' ? 'image' : m.kind === 'audio' ? 'audio' : 'file'));
   const name = document.createElement('span');
   name.className = 'fname';
-  name.textContent = m.name || '(无名)';
+  name.textContent = m.name || t('media.unnamed');
   name.title = m.name;
   const sz = document.createElement('span');
   sz.className = 'fsize';
@@ -380,8 +398,8 @@ function renderMsg(m) {
 
   const saveBtn = document.createElement('button');
   saveBtn.className = 'save-one';
-  saveBtn.textContent = '存这份';
-  saveBtn.title = '立即把这个文件下载到本地';
+  saveBtn.textContent = t('media.saveOne');
+  saveBtn.title = t('media.saveOneTitle');
   saveBtn.onclick = (e) => {
     e.stopPropagation();
     saveOne(m);
@@ -423,7 +441,7 @@ function renderAlbum(ms) {
   const cb = document.createElement('input');
   cb.type = 'checkbox';
   cb.checked = allSel;
-  cb.title = '选中整个相册';
+  cb.title = t('media.albumSelectTitle');
   cb.onchange = () => {
     ids.forEach((id) => { if (cb.checked) state.selected.add(id); else state.selected.delete(id); });
     b.classList.toggle('selected', cb.checked);
@@ -433,7 +451,7 @@ function renderAlbum(ms) {
 
   const tag = document.createElement('span');
   tag.className = 'kind-tag';
-  tag.textContent = '相册';
+  tag.textContent = t('kind.album');
   foot.appendChild(tag);
 
   if (ms.some((m) => state.sync.newSet && state.sync.newSet.has(String(m.id)))) {
@@ -448,10 +466,10 @@ function renderAlbum(ms) {
   const total = ms.reduce((a, m) => a + (m.size || 0), 0);
   const sum = document.createElement('span');
   sum.className = 'fname album-summary';
-  const parts = [n + ' 项'];
-  if (vids) parts.push(vids + ' 视频');
-  if (imgs) parts.push(imgs + ' 图片');
-  if (n - vids - imgs > 0) parts.push((n - vids - imgs) + ' 文件');
+  const parts = [t('album.items', { n })];
+  if (vids) parts.push(t('album.videos', { n: vids }));
+  if (imgs) parts.push(t('album.images', { n: imgs }));
+  if (n - vids - imgs > 0) parts.push(t('album.files', { n: n - vids - imgs }));
   if (total) parts.push(fmtSize(total));
   if (ms[0].date) parts.push(fmtTime(ms[0].date));
   sum.textContent = parts.join(' · ');
@@ -460,8 +478,8 @@ function renderAlbum(ms) {
 
   const saveBtn = document.createElement('button');
   saveBtn.className = 'save-one';
-  saveBtn.textContent = '存这组';
-  saveBtn.title = '一次下载这个相册里的 ' + n + ' 个文件';
+  saveBtn.textContent = t('media.saveAlbum');
+  saveBtn.title = t('media.saveAlbumTitle', { n });
   saveBtn.onclick = (e) => {
     e.stopPropagation();
     saveMany(ms, saveBtn);
@@ -477,7 +495,7 @@ function buildAlbumTile(m) {
   const t = document.createElement('div');
   const cls = m.kind === 'video' ? 'is-video' : m.kind === 'image' ? 'is-image' : 'is-file';
   t.className = 'tile ' + cls;
-  t.title = (m.kind === 'video' ? '点击播放：' : '点击查看：') + (m.name || '');
+  t.title = (m.kind === 'video' ? t('media.tilePlayTitle', { name: m.name || '' }) : t('media.tileViewTitle', { name: m.name || '' }));
   if (m.kind === 'image') {
     const img = document.createElement('img');
     img.loading = 'lazy';
@@ -491,15 +509,15 @@ function buildAlbumTile(m) {
         return;
       }
       t.classList.add('broken');
-      t.innerHTML = '<span class="tile-ph">预览不可用 · 点击重试</span>';
+      t.innerHTML = '<span class="tile-ph">' + escHtml(t('media.previewUnavailable')) + '</span>';
       const ph = t.querySelector('.tile-ph');
       ph.style.cursor = 'pointer';
       ph.onclick = async (ev) => {
         ev.stopPropagation();
-        ph.textContent = '重试中…';
+        ph.textContent = t('media.retrying');
         const rs = await api('/api/serve', { src: state.src }).catch(() => ({ ok: false }));
         if (rs && rs.ok) { tries = 0; t.classList.remove('broken'); t.innerHTML = ''; img.src = mediaUrl(m) + '&r=' + Date.now(); t.prepend(img); }
-        else ph.textContent = '预览仍失败';
+        else ph.textContent = t('media.previewStillFailShort');
       };
     };
     t.appendChild(img);
@@ -521,7 +539,7 @@ function buildAlbumTile(m) {
 
 async function saveMany(ms, btn) {
   const label = btn ? btn.textContent : '';
-  if (btn) { btn.disabled = true; btn.textContent = '正在加入…'; }
+  if (btn) { btn.disabled = true; btn.textContent = t('save.adding'); }
   let r;
   try {
     r = await api('/api/download', {
@@ -531,29 +549,29 @@ async function saveMany(ms, btn) {
       threads: opts.threads,
       limit: opts.limit,
       delay: opts.delay,
-      title: '相册 · ' + ms.length + ' 项',
+      title: t('save.albumTitle', { n: ms.length }),
     });
   } catch (e) {
     r = { ok: false, error: String(e && e.message || e) };
   }
   if (!r.ok) {
     if (btn) { btn.disabled = false; btn.textContent = label; }
-    toast('启动失败：' + (r.error || ''));
+    toast(t('save.fail', { err: r.error || '' }));
     return;
   }
   if (btn) {
-    btn.textContent = '已加入下载 ✓';
-    btn.title = '已进入右侧「下载队列」，完成后可在「已下载」查看';
-    setTimeout(() => { btn.disabled = false; btn.textContent = label; btn.title = '一次下载这个相册里的全部文件'; }, 2200);
+    btn.textContent = t('save.added');
+    btn.title = t('save.addedTitle');
+    setTimeout(() => { btn.disabled = false; btn.textContent = label; btn.title = t('media.saveAlbumTitle', { n: ms.length }); }, 2200);
   }
-  toast('已加入下载队列：相册 ' + ms.length + ' 项（进度见右侧）');
+  toast(t('save.albumToast', { n: ms.length }));
   switchTab('jobs');
   startPolling();
 }
 
 async function saveOne(m, btn) {
   const label = btn ? btn.textContent : '';
-  if (btn) { btn.disabled = true; btn.textContent = '正在加入…'; }
+  if (btn) { btn.disabled = true; btn.textContent = t('save.adding'); }
   let r;
   try {
     r = await api('/api/download', {
@@ -563,22 +581,22 @@ async function saveOne(m, btn) {
       threads: opts.threads,
       limit: opts.limit,
       delay: opts.delay,
-      title: '单条 · ' + (m.name || m.id),
+      title: t('save.singleTitle', { name: m.name || m.id }),
     });
   } catch (e) {
     r = { ok: false, error: String(e && e.message || e) };
   }
   if (!r.ok) {
     if (btn) { btn.disabled = false; btn.textContent = label; }
-    toast('启动失败：' + (r.error || ''));
+    toast(t('save.fail', { err: r.error || '' }));
     return;
   }
   if (btn) {
-    btn.textContent = '已加入下载 ✓';
-    btn.title = '已进入右侧「下载队列」，完成后可在「已下载」查看';
-    setTimeout(() => { btn.disabled = false; btn.textContent = label; btn.title = '立即把这个文件下载到本地'; }, 2200);
+    btn.textContent = t('save.added');
+    btn.title = t('save.addedTitle');
+    setTimeout(() => { btn.disabled = false; btn.textContent = label; btn.title = t('media.saveOneTitle'); }, 2200);
   }
-  toast('已加入下载队列：' + (m.name || m.id) + '（进度见右侧）');
+  toast(t('save.singleToast', { name: m.name || m.id }));
   switchTab('jobs');
   startPolling();
 }
@@ -607,8 +625,8 @@ async function doDownload() {
     title: state.title,
   });
   $('#btnDownload').disabled = false;
-  if (!r.ok) { toast('下载启动失败：' + (r.error || '')); return; }
-  toast('已启动：' + ids.length + ' 项 · ' + fmtSize(r.total) + ' → ' + r.dir);
+  if (!r.ok) { toast(t('save.downloadFail', { err: r.error || '' })); return; }
+  toast(t('save.startedToast', { n: ids.length, size: fmtSize(r.total), dir: r.dir }));
   switchTab('jobs');
   startPolling();
 }
@@ -649,24 +667,24 @@ function updateJobEl(el, j) {
 
   const st = el.querySelector('.st');
   if (j.state === 'queued') {
-    st.textContent = '排队中 · 等待前一个任务结束';
+    st.textContent = t('job.queued');
   } else if (j.state === 'running') {
     const parts = [];
-    if (j.count) parts.push('已完成 ' + (j.doneCount || 0) + '/' + j.count + ' 项');
+    if (j.count) parts.push(t('job.doneCount', { done: j.doneCount || 0, count: j.count }));
     if (j.speed > 0) parts.push(fmtSize(j.speed) + '/s');
-    else if ((j.waitSec || 0) >= 20) parts.push('等待数据响应 ' + j.waitSec + 's');
-    else parts.push('连接中…');
-    if (j.got > 0) parts.push('已下 ' + fmtSize(j.got));
+    else if ((j.waitSec || 0) >= 20) parts.push(t('job.waitData', { sec: j.waitSec }));
+    else parts.push(t('job.connecting'));
+    if (j.got > 0) parts.push(t('job.downloaded', { size: fmtSize(j.got) }));
     st.textContent = parts.join(' · ');
-    st.title = j.cur ? '当前：「' + j.cur + '」文件' : '';
+    st.title = j.cur ? t('job.currentFileTitle', { cur: j.cur }) : '';
   } else if (j.state === 'finished') {
-    st.textContent = '已完成' + (j.added ? ' · 新增 ' + j.added + ' 个文件' : '') + (j.elapsed ? ' · ' + j.elapsed + ' 秒' : '');
+    st.textContent = t('job.finished') + (j.added ? t('job.finishedAdded', { n: j.added }) : '') + (j.elapsed ? t('job.finishedElapsed', { n: j.elapsed }) : '');
   } else if (j.state === 'failed') {
-    const why = j.err || (j.tail ? j.tail.slice(-60) : '') || '链接过期或无权限';
-    st.textContent = '失败 · ' + why;
+    const why = j.err || (j.tail ? j.tail.slice(-60) : '') || t('job.failReasonDefault');
+    st.textContent = t('job.failed', { why });
     st.title = (j.err || '') + (j.tail ? '\n' + j.tail : '');
   } else {
-    st.textContent = '已停止 · 可续传' + (j.got ? ' · 已下 ' + fmtSize(j.got) : '');
+    st.textContent = t('job.stopped') + (j.got ? t('job.stoppedGot', { size: fmtSize(j.got) }) : '');
   }
 
   if (el.dataset.act !== j.state) {
@@ -676,19 +694,19 @@ function updateJobEl(el, j) {
     if (j.state === 'running' || j.state === 'queued') {
       const b = document.createElement('button');
       b.className = 'stop';
-      b.textContent = '停止';
-      b.onclick = async () => { await api('/api/jobs/stop', { jobId: j.id }); toast('已停止，可续传'); };
+      b.textContent = t('job.stop');
+      b.onclick = async () => { await api('/api/jobs/stop', { jobId: j.id }); toast(t('job.stoppedToast')); };
       act.appendChild(b);
     } else if (j.state === 'stopped' || j.state === 'failed') {
       const rb = document.createElement('button');
       rb.className = 'stop';
-      rb.textContent = j.state === 'stopped' ? '续传' : '重试';
+      rb.textContent = j.state === 'stopped' ? t('job.resume') : t('job.retry');
       rb.onclick = async () => {
         rb.disabled = true;
         const r = await api('/api/jobs/resume', { jobId: j.id });
         rb.disabled = false;
-        if (!r || !r.ok) { toast((r && r.error) || '操作失败'); return; }
-        toast(r.requeued ? '已重新加入下载队列' : (j.state === 'stopped' ? '已继续下载（自动跳过已下文件）' : '已重新发起下载'));
+        if (!r || !r.ok) { toast((r && r.error) || t('job.opFail')); return; }
+        toast(r.requeued ? t('job.requeuedToast') : (j.state === 'stopped' ? t('job.resumedToast') : t('job.retriedToast')));
       };
       act.appendChild(rb);
     }
@@ -696,10 +714,11 @@ function updateJobEl(el, j) {
 }
 
 function renderJobs(jobs) {
+  state.lastJobs = jobs || [];
   const box = $('#jobs');
   if (!jobs.length) {
     if (box.dataset.empty !== '1') {
-      box.innerHTML = '<div class="q-empty">暂无任务</div>';
+      box.innerHTML = '<div class="q-empty">' + escHtml(t('queue.noJobs')) + '</div>';
       box.dataset.empty = '1';
       jobEls.clear();
     }
@@ -718,22 +737,22 @@ function renderJobs(jobs) {
   for (const [id, el] of [...jobEls]) {
     if (!seen.has(id)) { el.remove(); jobEls.delete(id); }
   }
-  $('#qFoot').textContent = '保存目录：' + ((jobs[jobs.length - 1] && jobs[jobs.length - 1].dir) || opts.dir);
+  $('#qFoot').textContent = t('jobs.dirFoot', { dir: (jobs[jobs.length - 1] && jobs[jobs.length - 1].dir) || opts.dir || '' });
 }
 
 async function loadLibrary(silent) {
   const r = await api('/api/library');
   if (!r.ok) return;
-  const stat = '已下载 ' + r.total + ' 项 · ' + fmtSize(r.bytes);
-  $('#libStat').textContent = r.missing ? stat + ' · ' + r.missing + ' 个已删除' : stat;
-  $('#libStat').title = r.missing ? '其中有 ' + r.missing + ' 个文件已不在原位置（被移动或删除）' : '';
+  const stat = t('lib.stat', { n: r.total, size: fmtSize(r.bytes) });
+  $('#libStat').textContent = r.missing ? t('lib.statMissing', { stat, n: r.missing }) : stat;
+  $('#libStat').title = r.missing ? t('lib.statMissingTitle', { n: r.missing }) : '';
   $('#btnLibPrune').classList.toggle('hidden', !r.missing);
   state.libItems = r.items || [];
   const box = $('#libList');
   if (!r.items.length) {
     box.dataset.filled = '';
     box.dataset.sig = '';
-    if (!silent || !box.dataset.filled) box.innerHTML = '<div class="q-empty">还没有下载过的文件</div>';
+    if (!silent || !box.dataset.filled) box.innerHTML = '<div class="q-empty">' + escHtml(t('lib.empty')) + '</div>';
     return;
   }
   box.dataset.filled = '1';
@@ -763,9 +782,9 @@ function renderLibRow(it) {
     thumb.textContent = it.kind === 'video' ? '▶' : it.kind === 'audio' ? '♪' : '·';
   }
   if (gone) {
-    el.title = '文件已被移动或删除：' + it.path;
+    el.title = t('lib.movedTitle', { path: it.path });
     thumb.title = el.title;
-    thumb.onclick = () => toast('文件已被移动或删除，无法预览');
+    thumb.onclick = () => toast(t('lib.movedToast'));
   } else {
     thumb.onclick = () => openLibraryViewer(it);
   }
@@ -775,14 +794,14 @@ function renderLibRow(it) {
   body.innerHTML = '<div class="lib-name"></div><div class="lib-sub"></div>';
   const nameEl = body.querySelector('.lib-name');
   nameEl.textContent = it.name;
-  nameEl.title = gone ? '文件已被移动或删除' : it.name;
+  nameEl.title = gone ? t('lib.goneTag') : it.name;
   const subEl = body.querySelector('.lib-sub');
   if (gone) {
-    subEl.innerHTML = '<span class="gone-tag">已删除</span> 文件被移动或移除';
-    subEl.title = '点右上角「扫描目录」可按当前位置重新扫描，或从记录中清理掉';
-    body.onclick = () => toast('文件已被移动或删除，无法预览');
+    subEl.innerHTML = '<span class="gone-tag">' + escHtml(t('lib.goneTag')) + '</span> ' + escHtml(t('lib.goneText'));
+    subEl.title = t('lib.goneTitle');
+    body.onclick = () => toast(t('lib.movedToast'));
   } else {
-    subEl.textContent = fmtSize(it.size) + ' · ' + new Date(it.mtime).toLocaleDateString('zh-CN');
+    subEl.textContent = fmtSize(it.size) + ' · ' + new Date(it.mtime).toLocaleDateString(curLang());
     body.onclick = () => openLibraryViewer(it);
   }
 
@@ -792,7 +811,7 @@ function renderLibRow(it) {
     const btn = document.createElement('button');
     btn.className = 'icon mini more';
     btn.textContent = '⋯';
-    btn.title = '更多操作';
+    btn.title = t('lib.moreTitle');
     btn.onclick = (e) => {
       e.stopPropagation();
       openRowMenu(btn, it);
@@ -812,18 +831,18 @@ function openRowMenu(btn, it) {
   const m = document.createElement('div');
   m.className = 'ctx-menu';
   const items = [
-    ['在文件夹中显示', async () => {
+    [t('lib.menuReveal'), async () => {
       const r = await api('/api/library/reveal', { path: it.path });
-      if (r && r.ok) toast('已在资源管理器中定位该文件');
-      else toast((r && r.error) || '文件已被移动或删除');
+      if (r && r.ok) toast(t('lib.menuRevealOk'));
+      else toast((r && r.error) || t('lib.movedToast'));
     }],
-    ['复制文件路径', async () => {
-      try { await navigator.clipboard.writeText(it.path); toast('已复制文件路径'); }
+    [t('lib.menuCopyPath'), async () => {
+      try { await navigator.clipboard.writeText(it.path); toast(t('lib.menuCopied')); }
       catch (e) { toast(it.path); }
     }],
-    ['从列表移除', async () => {
+    [t('lib.menuRemove'), async () => {
       const r = await api('/api/library/remove', { path: it.path });
-      if (r && r.ok) { toast('已从列表移除（磁盘文件未删除）'); loadLibrary(false); }
+      if (r && r.ok) { toast(t('lib.menuRemoved')); loadLibrary(false); }
     }],
   ];
   items.forEach(([label, fn]) => {
@@ -871,7 +890,7 @@ function streamItems() {
     .map((m) => ({
       id: m.id,
       kind: m.kind,
-      name: m.name || '(无名)',
+      name: m.name || t('media.unnamed'),
       size: m.size || 0,
       date: m.date || 0,
       duration: m.duration || 0,
@@ -885,7 +904,7 @@ function libraryItems() {
   return (state.libItems || []).filter((it) => !it.missing).map((it) => ({
     id: it.path,
     kind: it.kind,
-    name: it.name || '(无名)',
+    name: it.name || t('media.unnamed'),
     size: it.size || 0,
     date: Math.round((it.mtime || 0) / 1000),
     duration: 0,
@@ -988,8 +1007,8 @@ function prefetchNeighbors() {
 }
 
 function updateViewerChrome(it) {
-  const KN = { image: '图片', video: '视频', audio: '音频', file: '文件' };
-  $('#vKind').textContent = KN[it.kind] || '文件';
+  const KN = { image: t('kind.image'), video: t('kind.video'), audio: t('kind.audio'), file: t('kind.file') };
+  $('#vKind').textContent = KN[it.kind] || t('kind.file');
   $('#vName').textContent = it.name;
   $('#vName').title = it.name;
   const meta = [];
@@ -1010,10 +1029,11 @@ function updateViewerChrome(it) {
   $('#vSave').onclick = () => { if (it.save) it.save($('#vSave')); };
   $('#vReveal').onclick = () => { if (it.reveal) it.reveal(); };
 
-  let hint = '← → 切换 · Esc 关闭';
-  if (it.kind === 'image') hint = '滚轮缩放 · 按住拖动平移 · 双击在「适应 / 1:1」间切换 · ← → 切换 · Esc 关闭';
-  else if (it.kind === 'video') hint = '空格 播放 / 暂停 · ← → 切换 · Esc 关闭';
-  $('#vFoot').textContent = multi ? hint : hint.replace('← → 切换 · ', '');
+  let hint;
+  if (it.kind === 'image') hint = t(multi ? 'viewer.hintImageMulti' : 'viewer.hintImageSingle');
+  else if (it.kind === 'video') hint = t(multi ? 'viewer.hintVideoMulti' : 'viewer.hintVideoSingle');
+  else hint = t(multi ? 'viewer.hintGenericMulti' : 'viewer.hintGenericSingle');
+  $('#vFoot').textContent = hint;
 }
 
 function showViewerItem() {
@@ -1030,7 +1050,7 @@ function showViewerItem() {
   if (it.kind === 'image') {
     const ph = document.createElement('div');
     ph.className = 'v-msg';
-    ph.innerHTML = '<span class="v-spin"></span>载入图片…';
+    ph.innerHTML = '<span class="v-spin"></span>' + escHtml(t('viewer.loadingImage'));
     body.appendChild(ph);
 
     const img = new Image();
@@ -1056,9 +1076,9 @@ function showViewerItem() {
       }
       if (ph.parentNode) {
         ph.className = 'v-msg err';
-        ph.innerHTML = '图片取不到，可能已过期或串流尚未就绪。';
+        ph.innerHTML = escHtml(t('viewer.imgFail'));
         const btn = document.createElement('button');
-        btn.textContent = '重试';
+        btn.textContent = t('viewer.retry');
         btn.onclick = (e) => { e.stopPropagation(); showViewerItem(); };
         ph.appendChild(btn);
       }
@@ -1074,7 +1094,7 @@ function showViewerItem() {
     }
     const ph = document.createElement('div');
     ph.className = 'v-msg';
-    ph.innerHTML = '<span class="v-spin"></span>正在连接视频流…';
+    ph.innerHTML = '<span class="v-spin"></span>' + escHtml(t('viewer.loadingVideo'));
     body.appendChild(ph);
 
     const v = document.createElement('video');
@@ -1102,9 +1122,9 @@ function showViewerItem() {
       v.style.display = 'none';
       if (ph.parentNode) {
         ph.className = 'v-msg err';
-        ph.innerHTML = '视频流取不到：链接可能已过期（定时删除）或串流还没准备好。';
+        ph.innerHTML = escHtml(t('viewer.videoFail'));
         const btn = document.createElement('button');
-        btn.textContent = '重试';
+        btn.textContent = t('viewer.retry');
         btn.onclick = (e) => { e.stopPropagation(); showViewerItem(); };
         ph.appendChild(btn);
       }
@@ -1122,7 +1142,7 @@ function showViewerItem() {
   } else {
     const ph = document.createElement('div');
     ph.className = 'v-msg';
-    ph.textContent = '这种类型暂不支持在界面里预览，请在文件夹中打开。';
+    ph.textContent = t('viewer.unsupported');
     body.appendChild(ph);
   }
 }
@@ -1238,7 +1258,7 @@ function showLoggedInHint() {
   LG.loggedIn = true;
   LG.hintKey = 'in';
   updateLoginEntry();
-  $('#hintbar').innerHTML = '在这个界面里浏览，看到想留的点 <b>存这份</b>；怕来不及就开 <b>自动跟进</b>，按间隔自动查出新增并下载。';
+  $('#hintbar').innerHTML = t('hint.in');
   $('#hintbar').classList.remove('warn');
 }
 
@@ -1253,9 +1273,8 @@ function showLoggedOutHint() {
   const key = 'out|' + proxy;
   if (LG.hintKey === key && $('#hintbar').classList.contains('warn')) return;
   LG.hintKey = key;
-  $('#hintbar').innerHTML = '当前未读到会话（登录态未确认），暂不能下载。当前连接设置：' + (proxy ? '代理 ' + escHtml(proxy) : '直连') + '；若已登录过仍出现此提示，多为代理协议/端口不通（如 HTTP 端口误填为 socks5://）。'
-    + '点左下角「登录 tdl」在网页里登录（验证码模式，独立会话，不影响桌面版），或直接：'
-    + '<button class="hint-login" id="hintLogin">打开登录</button>';
+  const conn = proxy ? t('hint.connProxy', { proxy: escHtml(proxy) }) : t('hint.connDirect');
+  $('#hintbar').innerHTML = t('hint.out', { conn });
   $('#hintbar').classList.add('warn');
   const b = $('#hintLogin');
   if (b) b.onclick = openLogin;
@@ -1266,8 +1285,8 @@ async function loadWatch() {
   if (!r.ok) return;
   state.clipOn = r.on;
   $('#btnClip').classList.toggle('on', r.on);
-  $('#clipLabel').textContent = '剪贴板捕获 ' + (r.on ? '开' : '关');
-  if (!opts.dir && r.dir) $('#qFoot').textContent = '保存目录：' + r.dir;
+  $('#clipLabel').textContent = r.on ? t('top.clipOn') : t('top.clipOff');
+  if (!opts.dir && r.dir) $('#qFoot').textContent = t('jobs.dirFoot', { dir: r.dir });
   // 已经把会话列表读出来了，就说明登录没问题。
   // 登录探测会因串行排队超时而误报，不能凭它否掉一个能正常工作的会话。
   if (!r.logged && !state.chats.length) {
@@ -1283,20 +1302,22 @@ const LG = {
   askKind: '', evKey: '', proxyLoaded: false, successHandled: false, flashErr: '', starting: false, hintKey: '',
 };
 
-const LG_ASK = {
-  phone: {
-    label: '手机号（含国家区号）', ph: '+12025550123', mode: 'tel',
-    hint: '要带「+国家区号」的完整号码，例如 +12025550123（+1 为国家区号示例；粘贴带空格、横线也可以，会自动去掉）',
-  },
-  code: {
-    label: '登录验证码', ph: 'Telegram 里收到的验证码', mode: 'numeric',
-    hint: '验证码会发到你 Telegram 已登录的 App / 其他设备上，填完点发送',
-  },
-  password: {
-    label: '两步验证密码（2FA）', ph: '两步验证密码', type: 'password', mode: '',
-    hint: '只有账号设置过两步验证才会出现这一步',
-  },
-};
+function lgAskMeta() {
+  return {
+    phone: {
+      label: t('lg.askPhoneLabel'), ph: '+12025550123', mode: 'tel',
+      hint: t('lg.askPhoneHint'),
+    },
+    code: {
+      label: t('lg.askCodeLabel'), ph: t('lg.askCodePh'), mode: 'numeric',
+      hint: t('lg.askCodeHint'),
+    },
+    password: {
+      label: t('lg.askPasswordLabel'), ph: t('lg.askPasswordPh'), type: 'password', mode: '',
+      hint: t('lg.askPasswordHint'),
+    },
+  };
+}
 
 function fmtClock(t) {
   const d = new Date(t);
@@ -1319,12 +1340,12 @@ function updateLoginEntry() {
   btn.classList.toggle('busy', busy);
   btn.classList.toggle('on', !busy && LG.loggedIn);
   const txt = $('#loginEntryText');
-  if (busy) txt.textContent = st === 'waiting' ? '登录中 · 等待输入' : '登录中…';
-  else if (LG.loggedIn) txt.textContent = '已登录 · 点击重登或改代理';
-  else txt.textContent = '登录 tdl';
+  if (busy) txt.textContent = st === 'waiting' ? t('loginEntry.busyWait') : t('loginEntry.busy');
+  else if (LG.loggedIn) txt.textContent = t('loginEntry.loggedIn');
+  else txt.textContent = t('loginEntry.idle');
   btn.title = busy
-    ? '登录流程进行中，点击查看并继续填写'
-    : (LG.loggedIn ? '已登录。点击可查看登录状态、重新登录或修改代理' : '在网页里登录 tdl（验证码模式），并设置代理');
+    ? t('loginEntry.titleBusy')
+    : (LG.loggedIn ? t('loginEntry.titleIn') : t('loginEntry.titleOut'));
 }
 
 function renderLogin(s) {
@@ -1332,11 +1353,11 @@ function renderLogin(s) {
   const st = s.state || 'idle';
   const pill = $('#lgPill');
   const pills = {
-    idle: ['未登录', ''], starting: ['正在连接…', 'wait'], waiting: ['等待输入', 'wait'],
-    verifying: ['正在验证…', 'wait'], success: ['已登录', 'ok'], failed: ['失败', 'err'], cancelled: ['已取消', ''],
+    idle: [t('lg.pillIdle'), ''], starting: [t('lg.pillStarting'), 'wait'], waiting: [t('lg.pillWaiting'), 'wait'],
+    verifying: [t('lg.pillVerifying'), 'wait'], success: [t('lg.pillSuccess'), 'ok'], failed: [t('lg.pillFailed'), 'err'], cancelled: [t('lg.pillCancelled'), ''],
   };
   let [ptxt, pcls] = pills[st] || pills.idle;
-  if (s.loggedIn && (st === 'idle' || st === 'cancelled')) { ptxt = '已登录'; pcls = 'ok'; }
+  if (s.loggedIn && (st === 'idle' || st === 'cancelled')) { ptxt = t('lg.pillSuccess'); pcls = 'ok'; }
   pill.textContent = ptxt;
   pill.className = 'lg-pill' + (pcls ? ' ' + pcls : '');
 
@@ -1365,21 +1386,20 @@ function renderLogin(s) {
     const log = $('#lgLog');
     log.innerHTML = '';
     if (!evs.length) {
-      log.innerHTML = '<div class="lg-log-empty">点下方「开始登录」，按提示依次填写手机号与 Telegram 里收到的验证码。</div>';
+      log.innerHTML = '<div class="lg-log-empty">' + escHtml(t('lg.logEmpty')) + '</div>';
     } else {
-      const KIND_CN = { phone: '手机号', code: '登录验证码', password: '两步验证密码' };
+      const KIND = { phone: t('lg.kindPhone'), code: t('lg.kindCode'), password: t('lg.kindPassword') };
       for (const ev of evs) {
         const row = document.createElement('div');
         row.className = 'lg-ev ' + (ev.type === 'input' ? 'me' : ev.type === 'prompt' ? 'prompt' : ev.type === 'ok' ? 'ok' : ev.type === 'error' ? 'error' : 'sys');
-        const t = document.createElement('span');
-        t.className = 't';
-        t.textContent = fmtClock(ev.t);
+        const tEl = document.createElement('span');
+        tEl.className = 't';
+        tEl.textContent = fmtClock(ev.t);
         const x = document.createElement('span');
         x.className = 'x';
-        if (ev.type === 'prompt') x.textContent = '请填写：' + (KIND_CN[ev.kind] || ev.text);
-        else if (ev.type === 'input') x.textContent = ev.text;
+        if (ev.type === 'prompt') x.textContent = t('lg.eventPrompt', { kind: KIND[ev.kind] || ev.text });
         else x.textContent = ev.text;
-        row.appendChild(t);
+        row.appendChild(tEl);
         row.appendChild(x);
         log.appendChild(row);
       }
@@ -1393,7 +1413,7 @@ function renderLogin(s) {
   if (s.awaiting) {
     ask.classList.remove('hidden');
     const k = s.kind || '';
-    const meta = LG_ASK[k] || { label: s.prompt || '请输入', hint: '', ph: '', mode: '' };
+    const meta = lgAskMeta()[k] || { label: s.prompt || t('lg.askDefaultLabel'), hint: '', ph: '', mode: '' };
     $('#lgAskLabel').textContent = meta.label;
     inp.type = meta.type || 'text';
     inp.placeholder = meta.ph || '';
@@ -1418,10 +1438,10 @@ function renderLogin(s) {
   const res = $('#lgResult');
   if (st === 'success') {
     res.className = 'lg-result ok';
-    res.textContent = '登录成功' + (s.account ? '：' + s.account : '') + '。tdl 的新会话已生效，正在刷新会话列表。';
+    res.textContent = t('lg.successResult', { account: s.account || '-' });
   } else if (st === 'failed' && s.fail) {
     res.className = 'lg-result err';
-    res.textContent = s.fail + (s.failCode ? '（' + s.failCode + '）' : '');
+    res.textContent = s.fail + (s.failCode ? ' (' + s.failCode + ')' : '');
   } else if (LG.flashErr) {
     res.className = 'lg-result err';
     res.textContent = LG.flashErr;
@@ -1435,14 +1455,14 @@ function renderLogin(s) {
   const busy = st === 'starting' || st === 'waiting' || st === 'verifying';
   start.classList.toggle('hidden', st === 'waiting' || st === 'verifying' || st === 'success');
   start.disabled = st === 'starting';
-  start.textContent = st === 'starting' ? '连接中…' : (st === 'failed' || st === 'cancelled' ? '重新开始' : '开始登录');
+  start.textContent = st === 'starting' ? t('lg.startConnecting') : (st === 'failed' || st === 'cancelled' ? t('lg.restart') : t('lg.start'));
   cancel.classList.toggle('hidden', !busy);
   const termBtn = $('#lgTerminal');
   if (termBtn) {
     termBtn.classList.toggle('hidden', st === 'waiting' || st === 'verifying' || st === 'success');
     termBtn.disabled = st === 'starting';
   }
-  close.textContent = (st === 'success' || (s.loggedIn && st === 'idle')) ? '完成' : '关闭';
+  close.textContent = (st === 'success' || (s.loggedIn && st === 'idle')) ? t('lg.done') : t('lg.close');
 }
 
 function applyLogin(s, opts) {
@@ -1456,12 +1476,12 @@ function applyLogin(s, opts) {
     LG.successHandled = true;
     LG.loggedIn = true;
     showLoggedInHint();
-    toast('登录成功' + (s.account ? '：' + s.account : ''));
+    toast(t('lg.toastSuccess', { account: s.account ? ' · ' + s.account : '' }));
     loadChats(true);
     loadWatch();
   }
   if (prev && prev.state !== 'failed' && s.state === 'failed' && s.fail) {
-    toast('登录失败：' + String(s.fail).slice(0, 48));
+    toast(t('lg.toastFail', { err: String(s.fail).slice(0, 48) }));
   }
 }
 
@@ -1485,11 +1505,17 @@ async function loginLoop() {
   setTimeout(loginLoop, LG.open ? 700 : 3000);
 }
 
+function setProxyCurrentHint(proxy) {
+  if (proxy) setProxyHint(t('lg.proxyCurrent', { proxy }), '');
+  else setProxyHint(t('lg.proxyDirectNow'), '');
+}
+
 async function openLogin() {
   LG.open = true;
   LG.proxyLoaded = false;
   LG.evKey = '';
   LG.flashErr = '';
+  I18N.buildLangSelect($('#lgLang'));
   $('#loginModal').classList.remove('hidden');
   if (V.el && !V.el.classList.contains('hidden')) closeViewer();
   let r = null;
@@ -1497,7 +1523,7 @@ async function openLogin() {
   if (r && r.ok) {
     applyLogin(r, { skipRender: true });
     $('#lgProxy').value = r.proxy || '';
-    setProxyHint(r.proxy ? '当前生效：' + r.proxy + '（示例：socks5://127.0.0.1:1080；留空表示直连）' : '当前为直连（不使用代理）。可填 socks5://127.0.0.1:1080');
+    setProxyCurrentHint(r.proxy || '');
     LG.proxyLoaded = true;
     renderLogin(r);
     if (r.awaiting) setTimeout(() => { try { $('#lgInput').focus(); } catch (e) {} }, 60);
@@ -1520,21 +1546,21 @@ async function startLoginFlow() {
   LG.successHandled = false;
   const proxy = $('#lgProxy').value.trim();
   btn.disabled = true;
-  btn.textContent = '连接中…';
+  btn.textContent = t('lg.startConnecting');
   let r;
   try { r = await api('/api/login/start', { proxy }); }
-  catch (e) { r = { ok: false, error: '请求失败：' + e.message }; }
+  catch (e) { r = { ok: false, error: t('export.reqFail', { msg: e.message }) }; }
   LG.starting = false;
   if (r && r.state) {
     applyLogin(r, { skipRender: true });
-    if (r.ok) setProxyHint('当前生效：' + (r.proxy || '直连（不使用代理）'), '');
+    if (r.ok) setProxyHint(t('lg.proxyInUse', { proxy: r.proxy || t('lg.proxyDirect') }), '');
   }
   if (!r || !r.ok) {
-    LG.flashErr = (r && r.error) || '开始登录失败';
+    LG.flashErr = (r && r.error) || t('lg.startFail');
     toast(LG.flashErr);
   }
   if (LG.s) renderLogin(LG.s);
-  else { btn.disabled = false; btn.textContent = '开始登录'; }
+  else { btn.disabled = false; btn.textContent = t('lg.start'); }
 }
 
 async function sendLoginInput() {
@@ -1544,7 +1570,7 @@ async function sendLoginInput() {
   const value = inp.value;
   if (!value.trim()) {
     const hint = $('#lgAskHint');
-    hint.textContent = '请先填写后再发送';
+    hint.textContent = t('lg.needValue');
     hint.className = 'lg-ask-hint err';
     inp.focus();
     return;
@@ -1554,11 +1580,11 @@ async function sendLoginInput() {
   sendBtn.disabled = true;
   let r;
   try { r = await api('/api/login/input', { value }); }
-  catch (e) { r = { ok: false, error: '请求失败：' + e.message }; }
+  catch (e) { r = { ok: false, error: t('export.reqFail', { msg: e.message }) }; }
   sendBtn.disabled = false;
   if (!r || !r.ok) {
     const hint = $('#lgAskHint');
-    hint.textContent = (r && r.error) || '提交失败，请重试';
+    hint.textContent = (r && r.error) || t('lg.submitFail');
     hint.className = 'lg-ask-hint err';
     return;
   }
@@ -1577,36 +1603,36 @@ async function startTerminalLoginFlow() {
   const proxy = $('#lgProxy').value.trim();
   let r;
   try { r = await api('/api/login/terminal', { proxy }); }
-  catch (e) { r = { ok: false, error: '请求失败：' + e.message }; }
+  catch (e) { r = { ok: false, error: t('export.reqFail', { msg: e.message }) }; }
   if (r && r.state) { applyLogin(r, { skipRender: true }); renderLogin(r); }
   if (!r || !r.ok) {
-    const msg = (r && r.error) || '启动终端登录失败';
+    const msg = (r && r.error) || t('lg.terminalFail');
     toast(msg.slice(0, 80));
     return;
   }
-  toast('已打开系统登录窗口，请在新窗口里完成登录；成功后这里自动同步');
+  toast(t('lg.terminalOpened'));
 }
 
 async function cancelLoginFlow() {
   let r;
   try { r = await api('/api/login/cancel', {}); }
-  catch (e) { toast('取消失败：' + e.message); return; }
+  catch (e) { toast(t('lg.cancelFail', { err: e.message })); return; }
   if (r && r.state) { applyLogin(r, { skipRender: true }); renderLogin(r); }
-  toast('已取消登录');
+  toast(t('lg.cancelToast'));
 }
 
 async function saveProxySetting() {
   const proxy = $('#lgProxy').value.trim();
   let r;
   try { r = await api('/api/proxy', { proxy }); }
-  catch (e) { setProxyHint('保存失败：' + e.message, 'err'); return; }
-  if (!r.ok) { setProxyHint(r.error || '保存失败', 'err'); return; }
+  catch (e) { setProxyHint(t('lg.saveFail', { err: e.message }), 'err'); return; }
+  if (!r.ok) { setProxyHint(r.error || t('syncCfg.saveFail'), 'err'); return; }
   $('#lgProxy').value = r.proxy || '';
   const st = LG.s ? LG.s.state : 'idle';
   const busy = st === 'starting' || st === 'waiting' || st === 'verifying';
-  if (busy) setProxyHint('已保存：' + (r.proxy || '直连') + '。当前这次登录仍用启动时的代理，下次开始登录生效', 'ok');
-  else setProxyHint('已保存：' + (r.proxy || '直连') + '。刷新会话、下载、串流都会用这个代理' + (r.changed ? '（已生效）' : ''), 'ok');
-  toast('代理已保存：' + (r.proxy || '直连'));
+  if (busy) setProxyHint(t('lg.savedBusy', { proxy: r.proxy || t('lg.directShort') }), 'ok');
+  else setProxyHint(t('lg.saved', { proxy: r.proxy || t('lg.directShort'), changed: r.changed ? t('lg.changedNow') : '' }), 'ok');
+  toast(t('lg.proxySavedToast', { proxy: r.proxy || t('lg.directShort') }));
   pollLogin();
 }
 
@@ -1615,24 +1641,24 @@ async function testProxySetting() {
   const btn = $('#lgProxyTest');
   if (btn.disabled) return;
   btn.disabled = true;
-  btn.textContent = '测试中';
+  btn.textContent = t('lg.testing');
   try {
     const r = await api('/api/proxy/test', { proxy });
-    if (r.ok) setProxyHint((r.note || '代理可连接') + '：' + r.host + ':' + r.port + '（' + r.ms + ' ms）', 'ok');
-    else setProxyHint(r.error || '测试失败', 'err');
+    if (r.ok) setProxyHint(t('lg.proxyOk', { note: r.note || t('lg.proxyOkDefault'), host: r.host, port: r.port, ms: r.ms }), 'ok');
+    else setProxyHint(r.error || t('lg.testFailDefault'), 'err');
   } catch (e) {
-    setProxyHint('测试失败：' + e.message, 'err');
+    setProxyHint(t('lg.testFail', { err: e.message }), 'err');
   }
   btn.disabled = false;
-  btn.textContent = '测试';
+  btn.textContent = t('lg.test');
 }
 
 async function toggleClip() {
   const r = await api('/api/watch/toggle', { on: !state.clipOn, dir: opts.dir });
   state.clipOn = r.on;
   $('#btnClip').classList.toggle('on', r.on);
-  $('#clipLabel').textContent = '剪贴板捕获 ' + (r.on ? '开' : '关');
-  toast(r.on ? '已开启：复制 t.me 链接就会自动下载' : '已暂停剪贴板捕获');
+  $('#clipLabel').textContent = r.on ? t('top.clipOn') : t('top.clipOff');
+  toast(r.on ? t('clip.onToast') : t('clip.offToast'));
 }
 
 async function pollSync() {
@@ -1649,10 +1675,10 @@ async function pollSync() {
   s.maxSizeMB = r.maxSizeMB || 0;
   const btn = $('#btnSync');
   btn.classList.toggle('on', s.running);
-  $('#syncLabel').textContent = '自动跟进 ' + (s.running ? '开' : '关');
+  $('#syncLabel').textContent = s.running ? t('top.syncLabelOn') : t('top.syncLabelOff');
   btn.title = s.running
-    ? '正在跟进「' + (s.title || s.chatId || '') + '」· 每 ' + s.interval + 's · 点一下关闭'
-    : '点一下开启：定时检查新内容，抢在定时删除之前存下来';
+    ? t('sync.runningTitle', { title: s.title || s.chatId || '', interval: s.interval })
+    : t('sync.stoppedTitle');
   if (!s.running) {
     $('#syncbar').classList.add('hidden');
     return;
@@ -1660,15 +1686,18 @@ async function pollSync() {
   s.newPending = (r.newIds || []).length;
   s.newPendingIds = r.newIds || [];
   $('#syncbar').classList.remove('hidden');
-  const t = r.lastRun ? new Date(r.lastRun).toLocaleTimeString('zh-CN') : '首次检查中';
+  const timeStr = r.lastRun ? new Date(r.lastRun).toLocaleTimeString(curLang()) : t('sync.firstCheck');
   if (r.err) {
-    $('#syncText').textContent = '跟进异常：' + r.err;
+    $('#syncText').textContent = t('sync.errPrefix', { err: r.err });
     $('#btnSyncLoad').classList.add('hidden');
   } else if (s.newPending) {
-    $('#syncText').textContent = '发现 ' + s.newPending + ' 条新内容（' + (s.title || '') + ' · ' + t + '）';
+    $('#syncText').textContent = t('sync.foundNew', { n: s.newPending, title: s.title || '', time: timeStr });
     $('#btnSyncLoad').classList.remove('hidden');
   } else {
-    $('#syncText').textContent = '跟进中：' + (s.title || s.chatId || '') + ' · 每 ' + r.interval + 's 检查 · 上次 ' + t + ' · 清单 ' + r.lastCount + ' 条' + (r.mode === 'auto' ? ' · 新增自动下载' : ' · 新增会提示');
+    $('#syncText').textContent = t('sync.runningText', {
+      title: s.title || s.chatId || '', interval: r.interval, time: timeStr, count: r.lastCount,
+      mode: r.mode === 'auto' ? t('sync.modeAutoSuffix') : t('sync.modeNotifySuffix'),
+    });
     $('#btnSyncLoad').classList.add('hidden');
   }
   // 正看着被跟进的那个会话：直接把新内容刷新进列表，不用再点「载入新内容」
@@ -1723,7 +1752,7 @@ async function autoApplySync() {
     s.newPending = 0;
     s.newPendingIds = [];
     pollSync(); // 立刻把提示条更新回「跟进中…」，不等下一轮 4 秒轮询
-    toast('自动跟进：发现 ' + ids.length + ' 条新内容，已自动刷新' + (srv && srv.ok ? '' : '（媒体预览暂不可用，下载不受影响）'));
+    toast(t('sync.autoAppliedToast', { n: ids.length, warn: (srv && srv.ok ? '' : t('sync.mediaWarn')) }));
   } catch (e) {
     // 失败不动提示条，用户可以点「载入新内容」重试
   } finally {
@@ -1737,7 +1766,7 @@ async function toggleSync() {
     await api('/api/sync/stop', {});
     s.newPending = 0;
     s.newPendingIds = [];
-    toast('已关闭自动跟进（设置保留，再点一下接着跟）');
+    toast(t('sync.offToast'));
     pollSync();
     return;
   }
@@ -1745,14 +1774,17 @@ async function toggleSync() {
   const body = { dir: opts.dir };
   if (c) { body.chatId = c.id; body.title = c.title; }
   const r = await api('/api/sync/start', body);
-  if (!r.ok) { toast(r.error || '开启失败'); return; }
-  toast('已开启自动跟进：' + (r.title || '已记住的会话') + '，每 ' + r.interval + ' 秒检查 · ' + (r.mode === 'auto' ? '新增就自动下载' : '发现新增会提示你'));
+  if (!r.ok) { toast(r.error || t('sync.startFail')); return; }
+  toast(t('sync.startedToast', {
+    title: r.title || t('sync.rememberedChat'), interval: r.interval,
+    mode: r.mode === 'auto' ? t('sync.startedAuto') : t('sync.startedNotify'),
+  }));
   pollSync();
 }
 
 function openSyncCfg() {
   const s = state.sync;
-  $('#syChatName').textContent = s.chatId ? (s.title || s.chatId) : '未设置（开启时用左侧选中的会话）';
+  $('#syChatName').textContent = s.chatId ? (s.title || s.chatId) : t('syncCfg.unsetLong');
   $('#syInterval').value = s.interval || 60;
   $('#syCount').value = s.count || 200;
   $('#syMode').value = s.mode || 'notify';
@@ -1768,9 +1800,9 @@ async function saveSyncCfg() {
     maxSizeMB: Number($('#syMax').value) || 0,
     dir: opts.dir,
   });
-  if (!r.ok) { toast(r.error || '保存失败'); return; }
+  if (!r.ok) { toast(r.error || t('syncCfg.saveFail')); return; }
   $('#syncDrawer').classList.add('hidden');
-  toast(state.sync.running ? '设置已保存并生效' : '设置已保存，点「自动跟进」时按这套参数运行');
+  toast(state.sync.running ? t('syncCfg.savedRunning') : t('syncCfg.savedIdle'));
   pollSync();
 }
 
@@ -1781,7 +1813,7 @@ async function doSyncLoad() {
   // 跟进的目标会话才是「新内容」所在；之前这里错用了当前打开的会话，
   // 两者不一致时等于把别的会话重新读了一遍（还是缓存），看起来毫无变化。
   const targetId = s.chatId ? String(s.chatId) : (cur ? String(cur.id) : '');
-  if (!targetId) { toast('没有可载入的会话'); return; }
+  if (!targetId) { toast(t('sync.loadNoChat')); return; }
   const target = (cur && String(cur.id) === targetId)
     ? cur
     : (state.chats.find((x) => String(x.id) === targetId) || { id: targetId, title: s.title || targetId });
@@ -1792,25 +1824,26 @@ async function doSyncLoad() {
     closeViewer();
     state.selected.clear();
     state.messages = [];
+    state.lastCount = null;
     state.pendingChat = target;
     $('#chatTitle').textContent = target.title || targetId;
-    $('#chatMeta').textContent = '正在载入新内容…';
+    $('#chatMeta').textContent = t('sync.loadingNewMeta');
     const box = $('#stream');
-    box.innerHTML = '<div class="empty"><div class="empty-title">正在载入…</div><div class="empty-sub"></div></div>';
-    box.querySelector('.empty-sub').textContent = '读取「' + (target.title || targetId) + '」的最新媒体清单…';
+    box.innerHTML = '<div class="empty"><div class="empty-title">' + escHtml(t('chats.loadingTitle')) + '</div><div class="empty-sub"></div></div>';
+    box.querySelector('.empty-sub').textContent = t('sync.loadingNewSub', { title: target.title || targetId });
     updateSelbar();
   }
 
   const btn = $('#btnSyncLoad');
   btn.disabled = true;
-  btn.textContent = '载入中…';
+  btn.textContent = t('export.loading');
   // 必须 force：服务端有 5 分钟导出缓存，不绕过的话拿回来的还是旧清单
   const r = await doExport({ chat: target, force: true });
   btn.disabled = false;
-  btn.textContent = '载入新内容';
+  btn.textContent = t('top.loadNew');
   if (!r || !r.ok) {
     if (r && r.aborted) return;
-    toast('载入新内容失败：' + ((r && r.error) || '请重试'));
+    toast(t('sync.loadFail', { err: (r && r.error) || t('sync.retry') }));
     return; // 失败时不 ack，提示条保留，方便重试
   }
   await api('/api/sync/ack', {});
@@ -1820,8 +1853,8 @@ async function doSyncLoad() {
   const stream = $('#stream');
   if (stream) stream.scrollTop = 0;
   toast(newIds.length
-    ? '已载入最新内容：新增 ' + newIds.length + ' 条（带 NEW 标记）'
-    : '已刷新到最新：共 ' + r.count + ' 条媒体');
+    ? t('sync.loadedNew', { n: newIds.length })
+    : t('sync.refreshed', { n: r.count }));
 }
 
 function bind() {
@@ -1829,6 +1862,10 @@ function bind() {
   $('#btnRefresh').onclick = () => loadChats(true);
   $('#btnLogin').onclick = openLogin;
   $('#lgClose').onclick = closeLogin;
+  $('#lgLang').onchange = async (e) => {
+    await I18N.setPref(e.target.value);
+    syncLangSelect();
+  };
   $('#lgCancel').onclick = cancelLoginFlow;
   $('#lgStart').onclick = startLoginFlow;
   $('#lgTerminal').onclick = startTerminalLoginFlow;
@@ -1847,23 +1884,23 @@ function bind() {
   });
   $('#btnExport').onclick = async () => {
     const r = await doExport({ force: true });
-    if (r && r.ok) toast('已刷新：共 ' + r.count + ' 条媒体');
+    if (r && r.ok) toast(t('toast.refreshed', { n: r.count }));
   };
   $('#rangeSel').onchange = () => { if (state.pendingChat) doExport(); };
   $('#btnDownload').onclick = doDownload;
   $('#btnClip').onclick = toggleClip;
   $('#btnLibScan').onclick = async () => {
     const r = await api('/api/library/scan', {});
-    toast('扫描完成，新增 ' + (r.added || 0) + ' 个文件');
+    toast(t('scan.done', { n: r.added || 0 }));
     loadLibrary(false);
   };
   $('#btnLibPrune').onclick = async () => {
     const r = await api('/api/library/prune', {});
-    if (r.ok) toast('已清理 ' + (r.removed || 0) + ' 条已删除记录');
-    else toast('清理失败：' + (r.error || ''));
+    if (r.ok) toast(t('prune.done', { n: r.removed || 0 }));
+    else toast(t('prune.fail', { err: r.error || '' }));
     loadLibrary(false);
   };
-  $$('.tab').forEach((t) => (t.onclick = () => switchTab(t.dataset.tab)));
+  $$('.tab').forEach((tb) => (tb.onclick = () => switchTab(tb.dataset.tab)));
 
   $('#btnClear').onclick = () => {
     state.selected.clear();
@@ -1874,7 +1911,7 @@ function bind() {
     state.messages.filter((m) => m.kind === 'video').forEach((m) => state.selected.add(m.id));
     renderStream();
     updateSelbar();
-    toast('已选中全部视频');
+    toast(t('select.allVideosToast'));
   };
 
   const drawer = $('#drawer');
@@ -1896,8 +1933,8 @@ function bind() {
     localStorage.setItem('tdl.delay', opts.delay);
     const r = await api('/api/watch/toggle', { on: state.clipOn, dir: opts.dir });
     drawer.classList.add('hidden');
-    toast('参数已保存');
-    $('#qFoot').textContent = '保存目录：' + (opts.dir || (r && r.dir) || '默认目录');
+    toast(t('drawer.savedToast'));
+    $('#qFoot').textContent = t('jobs.dirFoot', { dir: opts.dir || (r && r.dir) || t('drawer.dirDefault') });
   };
   drawer.onclick = (e) => { if (e.target === drawer) drawer.classList.add('hidden'); };
 
@@ -1908,27 +1945,68 @@ function bind() {
   $('#btnSyncSave').onclick = saveSyncCfg;
   $('#syUseCurrent').onclick = async () => {
     const c = state.pendingChat;
-    if (!c) { toast('先在左侧选一个会话'); return; }
+    if (!c) { toast(t('syncCfg.pickChat')); return; }
     const r = await api('/api/sync/config', { chatId: c.id, title: c.title });
-    if (!r.ok) { toast(r.error || '设置失败'); return; }
+    if (!r.ok) { toast(r.error || t('syncCfg.setFail')); return; }
     $('#syChatName').textContent = c.title || c.id;
-    toast('跟进目标已改为：' + (c.title || c.id));
+    toast(t('syncCfg.targetChanged', { title: c.title || c.id }));
     pollSync();
   };
   sd.onclick = (e) => { if (e.target === sd) sd.classList.add('hidden'); };
   $('#btnSyncLoad').onclick = doSyncLoad;
+  syncLangSelect();
 }
 
-bind();
-loadStatus();
-loadWatch();
-loadLibrary(false);
-loadChats(false);
-startPolling();
-pollSync();
-setInterval(pollSync, 4000);
-loginLoop();
+function syncLangSelect() {
+  const sel = $('#lgLang');
+  if (sel) I18N.buildLangSelect(sel);
+}
 
-const initQ = new URLSearchParams(location.search);
-if (initQ.get('tab') === 'lib') switchTab('lib');
-if (initQ.get('login') === '1') openLogin();
+// Language changed at runtime: re-render everything that holds rendered text.
+function onLangChange() {
+  // static markup is already re-applied by I18N.setPref -> apply(document)
+  if (lastStatusVersion) $('#verLine').textContent = t('status.line', { version: lastStatusVersion });
+  renderChats();
+  if (state.messages.length) {
+    renderStream();
+    updateSelbar();
+    updateChatMeta();
+  } else if (state.pendingChat && state.lastCount == null) {
+    $('#chatMeta').textContent = t('chats.loadingMeta');
+    const sub = document.querySelector('#stream .empty-sub');
+    if (sub) sub.textContent = t('chats.loadingSub', { title: state.pendingChat.title || '' });
+  }
+  // queue: rebuild rows so state text / action buttons pick up the new language
+  jobEls.clear();
+  const jbox = $('#jobs');
+  if (jbox) { jbox.innerHTML = ''; jbox.dataset.empty = ''; }
+  renderJobs(state.lastJobs || []);
+  // library
+  const lbox = $('#libList');
+  if (lbox) { lbox.dataset.sig = ''; lbox.dataset.filled = ''; }
+  loadLibrary(false);
+  // login modal: rebuild hint / events in the new language
+  if (LG.open) openLogin();
+  else loadWatch().then(() => pollLogin()).catch(() => {});
+  pollSync();
+  updateLoginEntry();
+  if (V.el && !V.el.classList.contains('hidden') && V.list[V.idx]) updateViewerChrome(V.list[V.idx]);
+}
+
+function boot() {
+  bind();
+  loadStatus();
+  loadWatch();
+  loadLibrary(false);
+  loadChats(false);
+  startPolling();
+  pollSync();
+  setInterval(pollSync, 4000);
+  loginLoop();
+  const initQ = new URLSearchParams(location.search);
+  if (initQ.get('tab') === 'lib') switchTab('lib');
+  if (initQ.get('login') === '1') openLogin();
+}
+
+I18N.onChange(onLangChange);
+I18N.ready.then(boot, boot);

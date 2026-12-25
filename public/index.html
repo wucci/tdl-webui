@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TG 备份台</title>
+<title data-i18n="app.title">TG 备份台</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -12,73 +12,73 @@
     <div class="brand">
       <span class="dot"></span>
       <div class="brand-text">
-        <div class="brand-name">TG 备份台</div>
-        <div class="brand-sub" id="verLine">tdl 检测中…</div>
+        <div class="brand-name" data-i18n="brand.name">TG 备份台</div>
+        <div class="brand-sub" id="verLine" data-i18n="brand.versionLoading">tdl 检测中…</div>
       </div>
-      <button id="btnRefresh" class="ghost brand-refresh" title="重新读取 Telegram 会话列表">刷新会话</button>
+      <button id="btnRefresh" class="ghost brand-refresh" title="重新读取 Telegram 会话列表" data-i18n-title="brand.refreshTitle" data-i18n="brand.refresh">刷新会话</button>
     </div>
 
     <div class="search">
-      <input id="chatFilter" type="text" placeholder="筛选会话">
+      <input id="chatFilter" type="text" placeholder="筛选会话" data-i18n-ph="side.filterPh">
     </div>
 
     <div id="chatList" class="chat-list">
-      <div class="side-empty">还没有会话列表。<br>登录后点「刷新会话」。</div>
+      <div class="side-empty" data-i18n-html="side.empty">还没有会话列表。<br>登录后点「刷新会话」。</div>
     </div>
 
-    <button id="btnLogin" class="login-entry" title="在网页里完成 tdl 登录（验证码模式，独立会话），并设置代理">
-      <span class="led" id="loginLed"></span><span id="loginEntryText">登录 tdl</span>
+    <button id="btnLogin" class="login-entry" title="在网页里完成 tdl 登录（验证码模式，独立会话），并设置代理" data-i18n-title="login.entryTitle">
+      <span class="led" id="loginLed"></span><span id="loginEntryText" data-i18n="lg.entry">登录 tdl</span>
     </button>
   </aside>
 
   <main class="main">
     <header class="topbar">
       <div class="titles">
-        <div class="title" id="chatTitle">未选择会话</div>
-        <div class="meta" id="chatMeta">左侧选一个会话，再点右上角「载入消息」</div>
+        <div class="title" id="chatTitle" data-i18n="top.noChat">未选择会话</div>
+        <div class="meta" id="chatMeta" data-i18n="top.noChatMeta">左侧选一个会话，再点右上角「载入消息」</div>
       </div>
       <div class="top-actions">
         <span class="chip-group">
-          <button id="btnSync" class="chip" title="点一下开启，再点一下关闭：定时检查新内容，抢在定时删除之前存下来">
-            <span class="led"></span><span id="syncLabel">自动跟进 关</span>
+          <button id="btnSync" class="chip" title="点一下开启，再点一下关闭：定时检查新内容，抢在定时删除之前存下来" data-i18n-title="top.syncTitleStopped">
+            <span class="led"></span><span id="syncLabel" data-i18n="top.syncLabelOff">自动跟进 关</span>
           </button>
-          <button id="btnSyncCfg" class="chip-gear" title="自动跟进设置（间隔、回看条数、模式、体积上限）">⚙</button>
+          <button id="btnSyncCfg" class="chip-gear" title="自动跟进设置（间隔、回看条数、模式、体积上限）" data-i18n-title="top.syncCfgTitle">⚙</button>
         </span>
-        <button id="btnClip" class="chip on" title="监听剪贴板里的 t.me 链接，抓到就立刻下载">
-          <span class="led"></span><span id="clipLabel">剪贴板捕获 开</span>
+        <button id="btnClip" class="chip on" title="监听剪贴板里的 t.me 链接，抓到就立刻下载" data-i18n-title="top.clipTitle">
+          <span class="led"></span><span id="clipLabel" data-i18n="top.clipOff">剪贴板捕获 开</span>
         </button>
-        <select id="rangeSel" title="导出范围">
-          <option value="200">最近 200 条</option>
-          <option value="500">最近 500 条</option>
-          <option value="2000">最近 2000 条</option>
-          <option value="all">全部</option>
+        <select id="rangeSel" title="导出范围" data-i18n-title="top.rangeTitle">
+          <option value="200" data-i18n="top.range200">最近 200 条</option>
+          <option value="500" data-i18n="top.range500">最近 500 条</option>
+          <option value="2000" data-i18n="top.range2000">最近 2000 条</option>
+          <option value="all" data-i18n="top.rangeAll">全部</option>
         </select>
-        <button id="btnExport" class="primary" disabled>载入消息</button>
+        <button id="btnExport" class="primary" disabled data-i18n="top.export">载入消息</button>
       </div>
     </header>
 
-    <div class="hintbar" id="hintbar">
+    <div class="hintbar" id="hintbar" data-i18n="hint.initial">
       想存某一条？在这个界面里找到它，点「存这份」。定时删除的群建议开「自动跟进」，抢在过期前存下。
     </div>
 
     <div class="syncbar hidden" id="syncbar">
       <span id="syncText"></span>
-      <button id="btnSyncLoad" class="primary mini">载入新内容</button>
+      <button id="btnSyncLoad" class="primary mini" data-i18n="top.loadNew">载入新内容</button>
     </div>
 
     <div id="stream" class="stream">
       <div class="empty">
-        <div class="empty-title">还没有内容</div>
-        <div class="empty-sub">在左侧选一个群或频道，点右上角「载入消息」。<br>图片和视频可以直接在界面里预览、播放。</div>
+        <div class="empty-title" data-i18n="stream.emptyTitle">还没有内容</div>
+        <div class="empty-sub" data-i18n-html="stream.emptySub">在左侧选一个群或频道，点右上角「载入消息」。<br>图片和视频可以直接在界面里预览、播放。</div>
       </div>
     </div>
 
     <div id="selbar" class="selbar hidden">
-      <div class="sel-info"><b id="selCount">0</b> 项已选 · <span id="selSize">0 B</span></div>
+      <div class="sel-info"><b id="selCount">0</b> <span data-i18n="sel.selected">项已选</span> · <span id="selSize">0 B</span></div>
       <div class="sel-actions">
-        <button id="btnSelectAll" class="ghost">全选视频</button>
-        <button id="btnClear" class="ghost">清空</button>
-        <button id="btnDownload" class="primary">下载选中</button>
+        <button id="btnSelectAll" class="ghost" data-i18n="sel.selectAllVideos">全选视频</button>
+        <button id="btnClear" class="ghost" data-i18n="sel.clear">清空</button>
+        <button id="btnDownload" class="primary" data-i18n="sel.download">下载选中</button>
       </div>
     </div>
   </main>
@@ -86,122 +86,130 @@
   <aside class="queue">
     <div class="q-head">
       <div class="q-tabs">
-        <button class="tab active" data-tab="jobs">队列</button>
-        <button class="tab" data-tab="lib">已下载</button>
+        <button class="tab active" data-tab="jobs" data-i18n="queue.tabJobs">队列</button>
+        <button class="tab" data-tab="lib" data-i18n="queue.tabLib">已下载</button>
       </div>
-      <button id="btnSettings" class="icon" title="参数设置">⚙</button>
+      <button id="btnSettings" class="icon" title="参数设置" data-i18n-title="queue.settingsTitle">⚙</button>
     </div>
 
     <div id="paneJobs" class="pane">
-      <div id="jobs" class="jobs"><div class="q-empty">暂无任务</div></div>
+      <div id="jobs" class="jobs"><div class="q-empty" data-i18n="queue.noJobs">暂无任务</div></div>
       <div class="q-foot" id="qFoot"></div>
     </div>
 
     <div id="paneLib" class="pane hidden">
       <div class="lib-head">
-        <span id="libStat">已下载 0 项</span>
+        <span id="libStat" data-i18n="lib.statZero">已下载 0 项</span>
         <span class="lib-actions">
-          <button id="btnLibPrune" class="ghost mini hidden" title="从列表中移除文件已被移动或删除的记录">清理已删除</button>
-          <button id="btnLibScan" class="ghost mini" title="重新扫描保存目录，把目录里已有的文件也列进来">扫描目录</button>
+          <button id="btnLibPrune" class="ghost mini hidden" title="从列表中移除文件已被移动或删除的记录" data-i18n-title="lib.pruneTitle" data-i18n="lib.prune">清理已删除</button>
+          <button id="btnLibScan" class="ghost mini" title="重新扫描保存目录，把目录里已有的文件也列进来" data-i18n-title="lib.scanTitle" data-i18n="lib.scan">扫描目录</button>
         </span>
       </div>
-      <div id="libList" class="lib-list"><div class="q-empty">还没有下载过的文件</div></div>
+      <div id="libList" class="lib-list"><div class="q-empty" data-i18n="lib.empty">还没有下载过的文件</div></div>
     </div>
   </aside>
 </div>
 
 <div id="drawer" class="drawer hidden">
   <div class="drawer-panel">
-    <div class="drawer-head">下载与捕获设置</div>
-    <label>保存目录
-      <input id="optDir" type="text" placeholder="默认：项目目录下 downloads/">
+    <div class="drawer-head" data-i18n="drawer.title">下载与捕获设置</div>
+    <label><span data-i18n="drawer.dir">保存目录</span>
+      <input id="optDir" type="text" placeholder="默认：项目目录下 downloads/" data-i18n-ph="drawer.dirPh">
     </label>
-    <label>单文件线程数
+    <label><span data-i18n="drawer.threads">单文件线程数</span>
       <input id="optThreads" type="number" min="1" max="32" value="4">
     </label>
-    <label>同时任务数
+    <label><span data-i18n="drawer.limit">同时任务数</span>
       <input id="optLimit" type="number" min="1" max="8" value="2">
     </label>
-    <label>任务间隔（防风控）
+    <label><span data-i18n="drawer.delay">任务间隔（防风控）</span>
       <input id="optDelay" type="text" value="1s">
     </label>
-    <div class="drawer-hint">捕获到的链接会立刻下载到这个目录。间隔越大越安全，大批量建议 2s 以上。</div>
+    <div class="drawer-hint" data-i18n="drawer.hint">捕获到的链接会立刻下载到这个目录。间隔越大越安全，大批量建议 2s 以上。</div>
     <div class="drawer-foot">
-      <button id="btnDrawerClose" class="ghost">保存并关闭</button>
+      <button id="btnDrawerClose" class="ghost" data-i18n="drawer.saveClose">保存并关闭</button>
     </div>
   </div>
 </div>
 
 <div id="syncDrawer" class="drawer hidden">
   <div class="drawer-panel">
-    <div class="drawer-head">自动跟进设置</div>
+    <div class="drawer-head" data-i18n="syncCfg.title">自动跟进设置</div>
     <div class="sy-target">
       <div class="sy-target-text">
-        <span class="sy-target-label">跟进的会话</span>
-        <span id="syChatName" class="sy-target-name">未设置</span>
+        <span class="sy-target-label" data-i18n="syncCfg.target">跟进的会话</span>
+        <span id="syChatName" class="sy-target-name" data-i18n="syncCfg.unset">未设置</span>
       </div>
-      <button id="syUseCurrent" class="ghost mini" title="把跟进目标改成左侧当前选中的会话">用当前会话</button>
+      <button id="syUseCurrent" class="ghost mini" title="把跟进目标改成左侧当前选中的会话" data-i18n-title="syncCfg.useCurrentTitle" data-i18n="syncCfg.useCurrent">用当前会话</button>
     </div>
-    <label>检查间隔（秒）
+    <label><span data-i18n="syncCfg.interval">检查间隔（秒）</span>
       <input id="syInterval" type="number" min="20" value="60">
     </label>
-    <label>每次回看条数
+    <label><span data-i18n="syncCfg.count">每次回看条数</span>
       <input id="syCount" type="number" min="20" value="200">
     </label>
-    <label>模式
+    <label><span data-i18n="syncCfg.mode">模式</span>
       <select id="syMode">
-        <option value="notify">只提示新增，我手动挑</option>
-        <option value="auto">新增就自动下载</option>
+        <option value="notify" data-i18n="syncCfg.modeNotify">只提示新增，我手动挑</option>
+        <option value="auto" data-i18n="syncCfg.modeAuto">新增就自动下载</option>
       </select>
     </label>
-    <label>自动下载体积上限（MB，0 为不限）
+    <label><span data-i18n="syncCfg.max">自动下载体积上限（MB，0 为不限）</span>
       <input id="syMax" type="number" min="0" value="0">
     </label>
-    <div class="drawer-hint">顶栏的「自动跟进」按钮点一下即开、再点即关，按这里的设置运行。开启时只跟进之后新增的内容，会话里已有的条目不会重复下载；定时删除的群里，自动模式最稳，只提示模式更省空间，代价是可能来不及。</div>
+    <div class="drawer-hint" data-i18n="syncCfg.hint">顶栏的「自动跟进」按钮点一下即开、再点即关，按这里的设置运行。开启时只跟进之后新增的内容，会话里已有的条目不会重复下载；定时删除的群里，自动模式最稳，只提示模式更省空间，代价是可能来不及。</div>
     <div class="drawer-foot">
-      <button id="btnSyncCfgClose" class="ghost">关闭</button>
-      <button id="btnSyncSave" class="primary">保存设置</button>
+      <button id="btnSyncCfgClose" class="ghost" data-i18n="syncCfg.close">关闭</button>
+      <button id="btnSyncSave" class="primary" data-i18n="syncCfg.save">保存设置</button>
     </div>
   </div>
 </div>
 
-<!-- 网页登录弹层：验证码登录 + 代理设置 -->
+<!-- 网页登录弹层：界面语言 + 验证码登录 + 代理设置 -->
 <div id="loginModal" class="login-mask hidden" role="dialog" aria-modal="true" aria-labelledby="lgTitle">
   <div class="login-card">
     <div class="lg-head">
       <div>
-        <div class="lg-title" id="lgTitle">登录 Telegram</div>
-        <div class="lg-sub">验证码模式 · tdl 使用独立会话，不影响你的桌面客户端</div>
+        <div class="lg-title" id="lgTitle" data-i18n="lg.title">登录 Telegram</div>
+        <div class="lg-sub" data-i18n="lg.sub">验证码模式 · tdl 使用独立会话，不影响你的桌面客户端</div>
       </div>
-      <span class="lg-pill" id="lgPill">未登录</span>
+      <span class="lg-pill" id="lgPill" data-i18n="lg.pillIdle">未登录</span>
+    </div>
+
+    <div class="lg-section lg-lang">
+      <label class="lg-section-title" for="lgLang" data-i18n="lg.langTitle">界面语言</label>
+      <div class="lg-lang-row">
+        <select id="lgLang" autocomplete="off"></select>
+      </div>
+      <div class="lg-lang-hint" data-i18n="lg.langHint">默认跟随系统语言；也可以在这里手动选择，立即生效并记住。</div>
     </div>
 
     <div class="lg-section lg-proxy">
-      <div class="lg-section-title">代理设置 <span class="lg-section-sub">登录、刷新会话、下载和串流都走这个代理</span></div>
+      <div class="lg-section-title"><span data-i18n="lg.proxyTitle">代理设置</span> <span class="lg-section-sub" data-i18n="lg.proxySub">登录、刷新会话、下载和串流都走这个代理</span></div>
       <div class="lg-proxy-row">
-        <input id="lgProxy" type="text" placeholder="socks5://127.0.0.1:端口（可留空）" autocomplete="off" spellcheck="false">
-        <button id="lgProxyTest" class="ghost mini" title="测试本机能否连上这个代理端口">测试</button>
-        <button id="lgProxySave" class="ghost mini" title="保存后立即对后续操作生效">保存</button>
+        <input id="lgProxy" type="text" placeholder="socks5://127.0.0.1:端口（可留空）" data-i18n-ph="lg.proxyPh" autocomplete="off" spellcheck="false">
+        <button id="lgProxyTest" class="ghost mini" title="测试本机能否连上这个代理端口" data-i18n-title="lg.testTitle" data-i18n="lg.test">测试</button>
+        <button id="lgProxySave" class="ghost mini" title="保存后立即对后续操作生效" data-i18n-title="lg.saveTitle" data-i18n="lg.save">保存</button>
       </div>
-      <div class="lg-proxy-hint" id="lgProxyHint">格式示例（端口请改成你自己的）：socks5://127.0.0.1:1080；留空表示直连。</div>
+      <div class="lg-proxy-hint" id="lgProxyHint" data-i18n="lg.proxyHintDefault">格式示例（端口请改成你自己的）：socks5://127.0.0.1:1080；留空表示直连。</div>
     </div>
 
     <div class="lg-section">
       <div class="lg-steps" id="lgSteps">
-        <span class="lg-step" data-step="1"><i>1</i>手机号</span>
+        <span class="lg-step" data-step="1"><i>1</i><span data-i18n="lg.stepPhone">手机号</span></span>
         <span class="lg-arrow">→</span>
-        <span class="lg-step" data-step="2"><i>2</i>验证码</span>
+        <span class="lg-step" data-step="2"><i>2</i><span data-i18n="lg.stepCode">验证码</span></span>
         <span class="lg-arrow">→</span>
-        <span class="lg-step" data-step="3"><i>3</i>两步验证<em>可选</em></span>
+        <span class="lg-step" data-step="3"><i>3</i><span data-i18n="lg.stepPassword">两步验证</span><em data-i18n="lg.stepOptional">可选</em></span>
       </div>
       <div class="lg-log" id="lgLog">
-        <div class="lg-log-empty">点下方「开始登录」，按提示依次填写手机号与 Telegram 里收到的验证码。</div>
+        <div class="lg-log-empty" data-i18n="lg.logEmpty">点下方「开始登录」，按提示依次填写手机号与 Telegram 里收到的验证码。</div>
       </div>
       <div class="lg-ask hidden" id="lgAsk">
-        <label id="lgAskLabel" for="lgInput">手机号</label>
+        <label id="lgAskLabel" for="lgInput" data-i18n="lg.askPhoneLabel">手机号</label>
         <div class="lg-input-row">
           <input id="lgInput" type="text" autocomplete="off" spellcheck="false">
-          <button id="lgSend" class="primary">发送</button>
+          <button id="lgSend" class="primary" data-i18n="lg.send">发送</button>
         </div>
         <div class="lg-ask-hint" id="lgAskHint"></div>
       </div>
@@ -209,11 +217,11 @@
     </div>
 
     <div class="lg-foot">
-      <button id="lgCancel" class="ghost hidden">取消登录</button>
-      <button id="lgTerminal" class="ghost" title="直接弹出 Windows 命令行窗口运行 tdl login -T code（无需 Git / winpty）">用系统终端登录</button>
+      <button id="lgCancel" class="ghost hidden" data-i18n="lg.cancel">取消登录</button>
+      <button id="lgTerminal" class="ghost" title="直接弹出 Windows 命令行窗口运行 tdl login -T code（无需 Git / winpty）" data-i18n-title="lg.terminalTitle" data-i18n="lg.terminal">用系统终端登录</button>
       <span class="lg-foot-sp"></span>
-      <button id="lgClose" class="ghost">关闭</button>
-      <button id="lgStart" class="primary">开始登录</button>
+      <button id="lgClose" class="ghost" data-i18n="lg.close">关闭</button>
+      <button id="lgStart" class="primary" data-i18n="lg.start">开始登录</button>
     </div>
   </div>
 </div>
@@ -222,30 +230,31 @@
 <div id="viewer" class="viewer hidden" role="dialog" aria-modal="true">
   <div class="v-bar">
     <div class="v-info">
-      <span class="v-kind" id="vKind">图片</span>
+      <span class="v-kind" id="vKind" data-i18n="kind.image">图片</span>
       <span class="v-name" id="vName"></span>
       <span class="v-sub" id="vSub"></span>
     </div>
     <div class="v-tools">
       <span class="v-count" id="vCount"></span>
       <div class="v-zoom" id="vZoomTools">
-        <button id="vZoomOut" title="缩小（滚轮或 -）">−</button>
-        <button id="vZoomVal" title="点击恢复适应窗口">100%</button>
-        <button id="vZoomIn" title="放大（滚轮或 +）">＋</button>
-        <button id="vFit" title="适应窗口（0）">适应</button>
+        <button id="vZoomOut" title="缩小（滚轮或 -）" data-i18n-title="v.zoomOutTitle">−</button>
+        <button id="vZoomVal" title="点击恢复适应窗口" data-i18n-title="v.zoomValTitle">100%</button>
+        <button id="vZoomIn" title="放大（滚轮或 +）" data-i18n-title="v.zoomInTitle">＋</button>
+        <button id="vFit" title="适应窗口（0）" data-i18n-title="v.fitTitle" data-i18n="v.fit">适应</button>
       </div>
-      <button id="vSave" class="primary mini">存这份</button>
-      <button id="vReveal" class="ghost mini hidden">在文件夹中显示</button>
-      <button id="vClose" class="v-close" title="关闭（Esc）">✕</button>
+      <button id="vSave" class="primary mini" data-i18n="v.save">存这份</button>
+      <button id="vReveal" class="ghost mini hidden" data-i18n="v.reveal">在文件夹中显示</button>
+      <button id="vClose" class="v-close" title="关闭（Esc）" data-i18n-title="v.closeTitle">✕</button>
     </div>
   </div>
   <div class="v-stage" id="vStage">
     <div class="v-body" id="vBody"></div>
   </div>
-  <button class="v-nav prev" id="vPrev" title="上一个（←）">‹</button>
-  <button class="v-nav next" id="vNext" title="下一个（→）">›</button>
+  <button class="v-nav prev" id="vPrev" title="上一个（←）" data-i18n-title="v.prevTitle">‹</button>
+  <button class="v-nav next" id="vNext" title="下一个（→）" data-i18n-title="v.nextTitle">›</button>
   <div class="v-foot" id="vFoot"></div>
 </div>
 
+<script src="/static/i18n.js"></script>
 <script src="/static/app.js"></script></body>
 </html>

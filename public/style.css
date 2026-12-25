@@ -736,6 +736,17 @@ body.v-open { overflow: hidden; }
 .lg-section { margin-bottom: 14px; }
 .lg-section-title { font-size: 12px; color: var(--text-2); font-weight: 500; margin-bottom: 7px; }
 .lg-section-sub { font-weight: 400; color: var(--text-3); font-size: 11px; margin-left: 6px; }
+
+/* 界面语言选择（放在登录 / 代理弹层顶部，第一次使用就能设置） */
+.lg-lang { background: var(--bg-soft); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px 9px; }
+.lg-lang .lg-section-title { display: block; margin-bottom: 6px; }
+.lg-lang-row { display: flex; gap: 6px; align-items: center; }
+.lg-lang-row select {
+  flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
+  font-family: inherit; font-size: 12px; color: var(--text); background: #fff; outline: none; cursor: pointer;
+}
+.lg-lang-row select:focus { border-color: var(--accent); }
+.lg-lang-hint { font-size: 11px; color: var(--text-3); line-height: 1.6; margin-top: 6px; }
 .lg-proxy { background: var(--bg-soft); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px 9px; }
 .lg-proxy-row { display: flex; gap: 6px; align-items: center; }
 .lg-proxy-row input {
@@ -802,3 +813,12 @@ body.v-open { overflow: hidden; }
   vertical-align: 1px;
 }
 .hintbar .hint-login:hover { background: #2560d8; }
+
+/* ---- RTL（阿拉伯语等从右到左的界面语言） ---- */
+html[dir="rtl"] .lg-proxy-row input,
+html[dir="rtl"] #optDir,
+html[dir="rtl"] #lgLang { direction: ltr; text-align: left; }
+html[dir="rtl"] .lg-lang-row select { text-align: left; }
+html[dir="rtl"] .lg-log .t { direction: ltr; }
+html[dir="rtl"] .hintbar .hint-login { margin-left: 0; margin-right: 8px; }
+html[dir="rtl"] .lg-section-sub { margin-left: 0; margin-right: 6px; }

@@ -41,6 +41,58 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
+/* ---------- i18n：与前端共用 public/i18n/<lang>.json ---------- */
+const I18N_LANGS = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'pt', 'ru', 'ar', 'hi'];
+const I18N_DIR = path.join(PUBLIC, 'i18n');
+const i18nDicts = new Map();
+function normLang(v) {
+  const s = String(v || '').trim().replace(/_/g, '-');
+  if (!s) return '';
+  const lower = s.toLowerCase();
+  for (const l of I18N_LANGS) if (l.toLowerCase() === lower) return l;
+  const primary = lower.split('-')[0];
+  if (primary === 'zh') return /(hant|tw|hk|mo)/.test(lower) ? 'zh-TW' : 'zh-CN';
+  for (const l of I18N_LANGS) if (l.toLowerCase().split('-')[0] === primary) return l;
+  return '';
+}
+function loadDict(lang) {
+  if (i18nDicts.has(lang)) return i18nDicts.get(lang);
+  let d = {};
+  try { d = JSON.parse(fs.readFileSync(path.join(I18N_DIR, lang + '.json'), 'utf8')) || {}; } catch (e) { d = {}; }
+  i18nDicts.set(lang, d);
+  return d;
+}
+function st(lang, key, vars) {
+  const L = normLang(lang) || 'zh-CN';
+  let d = loadDict(L);
+  let s = Object.prototype.hasOwnProperty.call(d, key) ? d[key] : undefined;
+  if (s == null) {
+    const base = loadDict('zh-CN');
+    s = Object.prototype.hasOwnProperty.call(base, key) ? base[key] : key;
+  }
+  if (vars && typeof s === 'string') {
+    s = s.replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null && vars[k] !== '' ? String(vars[k]) : ''));
+  }
+  return s;
+}
+function reqLang(req) {
+  const h = (req && req.headers) || {};
+  const x = normLang(h['x-lang']);
+  if (x) return x;
+  const al = String(h['accept-language'] || '').split(',')[0].split(';')[0].trim();
+  return normLang(al) || 'zh-CN';
+}
+// 存起来的中性消息：字符串原样返回；{k, p} 形式按请求语言实时翻译
+function loc(lang, v) {
+  if (v == null) return '';
+  if (typeof v === 'string') return v;
+  if (v && v.k) return st(lang, v.k, v.p);
+  return '';
+}
+const K = (k, p) => ({ k, p: p || null });
+// 后台任务（剪贴板自动存等）拿不到请求头时用的最近界面语言
+let bgLang = 'zh-CN';
+
 // 代理可在网页里改：data/settings.json 持久化，所有 tdl 调用与网页登录共用同一个值
 const SETTINGS_FILE = path.join(DATA, 'settings.json');
 const settings = { proxy: process.env.TDL_PROXY || '' };
@@ -81,7 +133,8 @@ function maskProxy(p) {
 
 // 真实代理握手测试：不只是 TCP 通不通，而是验证端口协议（socks5 还是 http）并实际经代理连 Telegram DC。
 // 防止把 http://127.0.0.1:1080（仅为格式示例）误填成 socks5:// 时"测试通过"但 tdl 实际连不上。
-function testProxyHandshake(proxy) {
+function testProxyHandshake(proxy, lang) {
+  const L = lang || 'zh-CN';
   const pu = new URL(proxy);
   const host = pu.hostname.replace(/^\[|\]$/g, '');
   const port = Number(pu.port);
@@ -102,14 +155,14 @@ function testProxyHandshake(proxy) {
     const sendSocksAuthIfNeeded = () => {
       const u = decodeURIComponent(pu.username || ''), pw = decodeURIComponent(pu.password || '');
       const ub = Buffer.from(u, 'utf8'), pb = Buffer.from(pw, 'utf8');
-      if (!ub.length || ub.length > 255 || pb.length > 255) return finish({ ok: false, error: 'SOCKS5 账号密码格式无效' });
+      if (!ub.length || ub.length > 255 || pb.length > 255) return finish({ ok: false, error: st(L, 'srv.proxy.badCred') });
       stage = 'socks-auth';
       s.write(Buffer.concat([Buffer.from([0x01, ub.length]), ub, Buffer.from([pb.length]), pb]));
     };
     s = net.connect({ host, port });
     s.setTimeout(8000);
-    s.once('timeout', () => finish({ ok: false, error: '代理握手超时（8 秒）：端口能通但协议未正确响应（检查 socks5/http 前缀是否填反）' }));
-    s.once('error', (e) => finish({ ok: false, error: '连接失败：' + (e.code || e.message) }));
+    s.once('timeout', () => finish({ ok: false, error: st(L, 'srv.proxy.handshakeTimeout') }));
+    s.once('error', (e) => finish({ ok: false, error: st(L, 'srv.proxy.connectFail', { err: e.code || e.message }) }));
     s.once('connect', () => {
       if (isSocks) {
         stage = 'socks-greeting';
@@ -125,38 +178,38 @@ function testProxyHandshake(proxy) {
       if (isSocks) {
         if (stage === 'socks-greeting' || stage === 'socks-method') {
           if (acc.length < 2) return;
-          if (acc[0] !== 0x05) return finish({ ok: false, error: '该端口返回的是 HTTP 响应而非 SOCKS5 握手，请把前缀改为 http://' + host + ':' + port });
+          if (acc[0] !== 0x05) return finish({ ok: false, error: st(L, 'srv.proxy.socksGotHttp', { host, port }) });
           if (acc[1] === 0x00) { acc = acc.slice(2); stage = 'greeted'; return sendSocksConnect(); }
           if (acc[1] === 0x02) {
             acc = acc.slice(2);
             if (pu.username) return sendSocksAuthIfNeeded();
-            return finish({ ok: false, error: '该 SOCKS5 代理要求账号密码认证，请在地址中填写用户名密码' });
+            return finish({ ok: false, error: st(L, 'srv.proxy.socksAuthRequired') });
           }
-          return finish({ ok: false, error: 'SOCKS5 认证方式不支持（method=' + acc[1] + '）' });
+          return finish({ ok: false, error: st(L, 'srv.proxy.socksAuthMethodUnsupported', { m: acc[1] }) });
         }
         if (stage === 'socks-auth') {
           if (acc.length < 2) return;
-          if (acc[1] !== 0x00) return finish({ ok: false, error: 'SOCKS5 账号密码认证失败' });
+          if (acc[1] !== 0x00) return finish({ ok: false, error: st(L, 'srv.proxy.socksAuthFail') });
           acc = acc.slice(2);
           return sendSocksConnect();
         }
         if (stage === 'socks-connect') {
           if (acc.length < 5) return;
-          if (acc[0] === 0x48 || acc.toString('latin1', 0, 5) === 'HTTP/') return finish({ ok: false, error: '该端口是 HTTP 代理，请把前缀改为 http://' });
-          if (acc[1] === 0x00) return finish({ ok: true, note: 'SOCKS5 握手通过，已验证可经代理连上 Telegram' });
-          const codes = { 1: '一般失败', 2: '规则禁止', 3: '网络不可达', 4: '主机不可达', 5: '连接被拒', 6: 'TTL 过期' };
-          return finish({ ok: false, error: 'SOCKS5 代理连不上 Telegram（' + (codes[acc[1]] || ('code ' + acc[1])) + '）' });
+          if (acc[0] === 0x48 || acc.toString('latin1', 0, 5) === 'HTTP/') return finish({ ok: false, error: st(L, 'srv.proxy.httpPortSocksPrefix') });
+          if (acc[1] === 0x00) return finish({ ok: true, note: st(L, 'srv.proxy.socksOk') });
+          const codes = { 1: st(L, 'srv.proxy.code1'), 2: st(L, 'srv.proxy.code2'), 3: st(L, 'srv.proxy.code3'), 4: st(L, 'srv.proxy.code4'), 5: st(L, 'srv.proxy.code5'), 6: st(L, 'srv.proxy.code6') };
+          return finish({ ok: false, error: st(L, 'srv.proxy.socksConnectFail', { code: codes[acc[1]] || st(L, 'srv.proxy.codeUnknown', { code: acc[1] }) }) });
         }
       } else {
         const head = acc.toString('latin1');
         if (/^HTTP\//i.test(head)) {
           const m = /^HTTP\/\S+\s+(\d+)/i.exec(head);
           const code = m ? Number(m[1]) : 0;
-          if (code >= 200 && code < 300) return finish({ ok: true, note: 'HTTP 代理 CONNECT 通过，已验证可经代理连上 Telegram' });
-          if (code === 407) return finish({ ok: false, error: 'HTTP 代理需要账号密码认证（407），请在地址里填用户名密码' });
-          return finish({ ok: false, error: 'HTTP 代理返回 ' + (head.split('\r\n')[0] || code) + '（协议是 HTTP，但代理未能连上 Telegram）' });
+          if (code >= 200 && code < 300) return finish({ ok: true, note: st(L, 'srv.proxy.httpOk') });
+          if (code === 407) return finish({ ok: false, error: st(L, 'srv.proxy.httpAuth407') });
+          return finish({ ok: false, error: st(L, 'srv.proxy.httpResp', { status: head.split('\r\n')[0] || code }) });
         }
-        if (acc.length >= 2 && acc[0] === 0x05) return finish({ ok: false, error: '该端口是 SOCKS5 代理，不支持 http://，请把前缀改为 socks5://' });
+        if (acc.length >= 2 && acc[0] === 0x05) return finish({ ok: false, error: st(L, 'srv.proxy.socksPortHttpPrefix') });
       }
     });
   });
@@ -492,12 +545,12 @@ function attachProgress(job, proc, count) {
   return job;
 }
 
-function normalizeChats(raw) {
+function normalizeChats(raw, lang) {
   const arr = Array.isArray(raw) ? raw : (pick(raw, 'chats', 'Chats', 'data') || []);
   if (!Array.isArray(arr)) return [];
   return arr.map((c) => ({
     id: String(pick(c, 'ID', 'id', 'ChatID') ?? ''),
-    title: String(pick(c, 'visible_name', 'VisibleName', 'Name', 'name', 'Title', 'title') || '(未命名)'),
+    title: String(pick(c, 'visible_name', 'VisibleName', 'Name', 'name', 'Title', 'title') || st(lang, 'srv.unnamed')),
     kind: String(pick(c, 'Type', 'type') || ''),
     username: String(pick(c, 'Username', 'username') || ''),
   })).filter((c) => c.id);
@@ -563,7 +616,7 @@ async function ensureServeInner(srcFile, force) {
     p.on('close', (code) => {
       if (state.serve.proc === p) {
         state.serve.proc = null;
-        state.serve.err = extractDlError(errLines, '预览串流进程退出（code=' + code + '）');
+        state.serve.err = extractDlError(errLines, st(bgLang, 'srv.serve.exited', { code }));
         console.error('[serve] 预览串流退出 code=' + code + '：' + state.serve.err);
       }
     });
@@ -571,7 +624,7 @@ async function ensureServeInner(srcFile, force) {
     const ready = await waitServeReady(30000);
     const ok = ready && !!state.serve.proc;
     if (!ok && state.serve.proc === p) {
-      state.serve.err = extractDlError(errLines, '预览串流 30 秒内未连上 Telegram（多为代理不通或协议填错）');
+      state.serve.err = extractDlError(errLines, st(bgLang, 'srv.serve.noTelegram'));
       console.error('[serve] 预览串流未就绪：' + state.serve.err);
       try { p.kill(); } catch (e) {}
       state.serve.proc = null;
@@ -791,8 +844,10 @@ async function pumpUrlQueue() {
   if (!logged) {
     const jid = state.seq++;
     state.jobs.set(jid, {
-      id: jid, name: '自动存 · ' + shortName, state: 'failed', total: 0, got: 0, done: 1,
-      dir, lines: [], proc: null, url, err: '未登录',
+      id: jid, name: st(bgLang, 'srv.job.autoSaveName', { name: shortName }),
+      nameKey: 'srv.job.autoSaveName', nameVars: { name: shortName },
+      state: 'failed', total: 0, got: 0, done: 1,
+      dir, lines: [], proc: null, url, err: st(bgLang, 'srv.job.notLoggedIn'), errKey: 'srv.job.notLoggedIn',
     });
     watch.running = false;
     setTimeout(pumpUrlQueue, 300);
@@ -800,7 +855,11 @@ async function pumpUrlQueue() {
   }
 
   const jid = state.seq++;
-  const job = { id: jid, name: '自动存 · ' + shortName, state: 'queued', total: 0, got: 0, done: 0, dir, lines: [], proc: null, url, kind: 'url', count: 1, pct: 0, speed: 0, diskSpeed: 0 };
+  const job = {
+    id: jid, name: st(bgLang, 'srv.job.autoSaveName', { name: shortName }),
+    nameKey: 'srv.job.autoSaveName', nameVars: { name: shortName },
+    state: 'queued', total: 0, got: 0, done: 0, dir, lines: [], proc: null, url, kind: 'url', count: 1, pct: 0, speed: 0, diskSpeed: 0,
+  };
   state.jobs.set(jid, job);
   await acquireDl();
   let curProc = null;
@@ -828,11 +887,11 @@ async function pumpUrlQueue() {
         job.got = Math.max(0, diskUsage(dir) - job.base);
         return finishJob();
       }
-      const reason = extractDlError(job.lines, '退出码 ' + code);
+      const reason = extractDlError(job.lines, st(bgLang, 'srv.job.exitCode', { code }));
       const peerMiss = /failed to get result from|CHAT_ID_INVALID|PEER_ID_INVALID|CHANNEL_INVALID|USER_ID_INVALID|input peer/i.test(reason);
       if (peerMiss && !job.peerWarmed) {
         job.peerWarmed = true;
-        job.lines.push('正在刷新下载会话缓存并自动重试…');
+        job.lines.push(K('srv.job.refreshNote'));
         console.log('[dl] url job ' + job.id + ' 会话缓存未命中，预热 dl 副本后重试');
         await warmPeers('dl', 90000);
         if (!job.stopped) return runUrlProc();
@@ -854,8 +913,9 @@ async function pumpUrlQueue() {
     job.got = Math.max(0, diskUsage(dir) - (job.base || 0));
     // 用 lastAdvanceAt（真实字节/进度前进时刻）判断卡死；进度条 0B 空转重绘不算进展
     const idleMs = Date.now() - (job.lastAdvanceAt || job.runStart || Date.now());
-    if (idleMs > 120000 && !job.err && !job.stopped) {
-      job.err = '120 秒无下载数据，已自动终止（可点重试续传）';
+    if (idleMs > 120000 && !job.err && !job.errKey && !job.stopped) {
+      job.errKey = 'srv.job.waitTooLong';
+      job.err = st(bgLang, 'srv.job.waitTooLong');
       try { if (curProc) curProc.kill(); } catch (e) {}
     }
   }, 5000);
@@ -897,7 +957,7 @@ function startDownloadJob(item, ids, o) {
     ? item.raw
     : (item.raw && Array.isArray(item.raw.messages) ? item.raw.messages : []);
   const subsetArr = rawArr.filter((m) => idset.has(String(pick(m, 'id', 'ID', 'MessageID', 'messageId'))));
-  if (!subsetArr.length) return { error: '没匹配到要下载的消息，请重新切一次会话载入后再试' };
+  if (!subsetArr.length) return { error: st(bgLang, 'srv.job.noMatchedMessages') };
   const subset = Array.isArray(item.raw) ? subsetArr : Object.assign({}, item.raw, { messages: subsetArr });
   const jid = state.seq++;
   const subFile = path.join(DATA, 'subset-' + jid + '.json');
@@ -911,7 +971,7 @@ function startDownloadJob(item, ids, o) {
 
   const total = item.norms.filter((m) => idset.has(String(m.id))).reduce((a, m) => a + (m.size || 0), 0);
   const job = {
-    id: jid, name: o.title || '下载任务', state: 'queued', total, got: 0, done: 0, dir,
+    id: jid, name: o.title || st(bgLang, 'srv.job.defaultName'), state: 'queued', total, got: 0, done: 0, dir,
     lines: [], proc: null, started: Date.now(), jobIds: subsetArr.map((m) => String(pick(m, 'id', 'ID', 'MessageID', 'messageId'))),
     base: -1, count: subsetArr.length, pct: 0, speed: 0, diskSpeed: 0, doneCount: 0, doneBytes: 0,
   };
@@ -926,7 +986,7 @@ function startDownloadJob(item, ids, o) {
 // 从 tdl stderr 尾部提取真实错误原因（去掉 github.com/...(*Client).Run 调用栈包装）
 function extractDlError(lines, fallback) {
   const clean = (s) => String(s).replace(/^(?:-\s+|Error:\s*)+/i, '').trim().slice(0, 220);
-  const list = (lines || []).map((s) => String(s).replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const list = (lines || []).filter((s) => typeof s === 'string').map((s) => String(s).replace(/\s+/g, ' ').trim()).filter(Boolean);
   for (let i = list.length - 1; i >= 0; i--) {
     const idx = list[i].lastIndexOf(' - ');
     if (idx >= 0 && list[i].slice(idx + 3).trim().length > 2) return clean(list[i].slice(idx + 3));
@@ -935,7 +995,14 @@ function extractDlError(lines, fallback) {
     if (/error|fail|denied|timeout|refused|unauthorized/i.test(list[i])) return clean(list[i]);
   }
   if (list.length) return clean(list[list.length - 1]);
-  return fallback || '下载进程异常退出';
+  return fallback || st(bgLang, 'srv.job.procExited');
+}
+
+// 存起来的下载任务消息（字符串或 {k, p} 键值对象）统一按界面语言解析
+function jobErr(job, lang) {
+  if (job.errKey) return st(lang, job.errKey, job.errVars);
+  if (job.failReasonKey) return st(lang, job.failReasonKey);
+  return job.failReason || job.err || '';
 }
 
 // 在指定副本（dl / serve）上跑一次 chat ls，把会话列表里的 access_hash 写入该副本的 session kv。
@@ -977,11 +1044,12 @@ function launchDownloadProc(job, args) {
         if (!job.stallRetried) {
           job.stallRetried = true;
           job.internalRestart = true;
-          job.lines.push('90 秒无下载数据，自动断开重连中…');
+          job.lines.push(K('srv.job.reconnectNote'));
           console.log('[dl] job ' + job.id + ' 90 秒无数据进展，自动断开重连');
           try { job.proc.kill(); } catch (e) {}
         } else {
-          job.failReason = '下载长时间无数据（自动重连后仍无进展）。请检查代理稳定性，或确认该聊天是否限制下载';
+          job.failReasonKey = 'srv.job.stalled';
+          job.failReason = st(bgLang, 'srv.job.stalled');
           try { job.proc.kill(); } catch (e) {}
         }
       }
@@ -1020,11 +1088,11 @@ function launchDownloadProc(job, args) {
       }
       job.internalRestart = false;
       if (!job.stopped && code !== 0 && !job.failReason) {
-        const reason = extractDlError(job.lines, '退出码 ' + code);
+        const reason = extractDlError(job.lines, st(bgLang, 'srv.job.exitCode', { code }));
         const peerMiss = /failed to get result from|CHAT_ID_INVALID|PEER_ID_INVALID|CHANNEL_INVALID|USER_ID_INVALID|input peer/i.test(reason);
         if (peerMiss && !job.peerWarmed) {
           job.peerWarmed = true;
-          job.lines.push('正在刷新下载会话缓存并自动重试…');
+          job.lines.push(K('srv.job.refreshNote'));
           console.log('[dl] job ' + job.id + ' 会话 ID 缓存未命中，预热 dl 副本后自动重试');
           await warmPeers('dl', 90000);
           if (!job.stopped) { startProc(); return; }
@@ -1043,7 +1111,7 @@ function launchDownloadProc(job, args) {
         job.err = '';
       } else {
         job.state = 'failed';
-        const reason = job.failReason || extractDlError(job.lines, '退出码 ' + code);
+        const reason = job.failReason || extractDlError(job.lines, st(bgLang, 'srv.job.exitCode', { code }));
         job.err = reason;
         console.error('[dl] job ' + job.id + ' failed: ' + job.err);
       }
@@ -1105,9 +1173,9 @@ async function runSync() {
     const out = path.join(DATA, 'export-' + runChat.replace(/[^\w-]/g, '') + '.json');
     const r = await tdl(['chat', 'export', '-c', runChat, '-o', out, '-T', 'last', '-i', String(sync.count), '--with-content'], 240000);
     if (String(sync.chatId) !== runChat) return; // 导出期间目标被切走，整次结果作废
-    if (r.code !== 0) { sync.err = (r.err || r.out || '导出失败').slice(0, 200); return; }
+    if (r.code !== 0) { sync.err = (r.err || r.out) ? String(r.err || r.out).slice(0, 200) : K('srv.sync.exportFail'); return; }
     let raw;
-    try { raw = JSON.parse(fs.readFileSync(out, 'utf8')); } catch (e) { sync.err = '导出文件解析失败'; return; }
+    try { raw = JSON.parse(fs.readFileSync(out, 'utf8')); } catch (e) { sync.err = K('srv.sync.parseFail'); return; }
     const norms = normalizeMessages(raw);
     const key = path.basename(out);
     state.exports.set(key, { file: out, raw, norms, title: sync.title });
@@ -1142,7 +1210,7 @@ async function runSync() {
     if (sync.mode === 'auto') {
       const sel = fresh.filter((m) => !sync.maxSizeMB || (m.size || 0) <= sync.maxSizeMB * 1024 * 1024);
       if (sel.length) {
-        startDownloadJob(state.exports.get(key), sel.map((m) => m.id), { title: '自动跟进 · ' + sync.title, dir: sync.dir, threads: 4, limit: 2, delay: '1s' });
+        startDownloadJob(state.exports.get(key), sel.map((m) => m.id), { title: st(bgLang, 'srv.job.autoFollowName', { title: sync.title }), dir: sync.dir, threads: 4, limit: 2, delay: '1s' });
       }
     }
     if (state.serve.src === out) await ensureServe(out, true);
@@ -1203,7 +1271,7 @@ const login = {
   label: '', hint: '', kind: '', awaiting: false,
   plain: '', all: '', events: [], seq: 0,
   startedAt: 0, endedAt: 0, exitCode: null,
-  error: '', errorCode: '', account: '', proxy: '',
+  error: '', errorKey: '', errorVars: null, errorCode: '', account: '', proxy: '',
   sentCodeEvent: false, timer: null,
 };
 
@@ -1215,25 +1283,37 @@ function loginKind(label) {
   return '';
 }
 
-function pushLoginEvent(type, text, kind) {
-  login.events.push({ t: Date.now(), type, text: String(text || ''), kind: kind || '' });
+// msg 可以是普通字符串（tdl 原始输出）或 K('key', vars)（按界面语言实时翻译）
+function pushLoginEvent(type, msg, kind) {
+  const isKey = !!(msg && typeof msg === 'object' && msg.k);
+  const ev = { t: Date.now(), type, text: isKey ? st('zh-CN', msg.k, msg.p) : String(msg || ''), kind: kind || '' };
+  if (isKey) { ev.k = msg.k; ev.p = msg.p || null; }
+  login.events.push(ev);
   if (login.events.length > 40) login.events.shift();
 }
 
-function armLoginTimer(ms, msg) {
+function setLoginError(key, vars) {
+  login.errorKey = key || '';
+  login.errorVars = vars || null;
+  login.error = key ? st('zh-CN', key, vars) : '';
+}
+
+function armLoginTimer(ms, key, vars) {
   clearTimeout(login.timer);
   login.timer = setTimeout(() => {
     if (!login.proc) return;
     login.state = 'failed';
     login.awaiting = false;
     login.endedAt = Date.now();
-    login.error = msg;
-    pushLoginEvent('error', msg);
+    setLoginError(key, vars);
+    pushLoginEvent('error', K(key, vars));
     try { login.proc.kill(); } catch (e) {}
   }, ms);
 }
 
-function loginSnapshot() {
+function loginSnapshot(lang) {
+  const L = lang || 'zh-CN';
+  const fail = login.errorKey ? st(L, login.errorKey, login.errorVars) : (login.error || '');
   return {
     state: login.state,
     awaiting: login.awaiting,
@@ -1241,8 +1321,8 @@ function loginSnapshot() {
     hint: login.hint,
     kind: login.kind,
     step: login.kind === 'phone' ? 1 : login.kind === 'code' ? 2 : login.kind === 'password' ? 3 : 0,
-    events: login.events.slice(-24),
-    fail: login.error,
+    events: login.events.slice(-24).map((e) => (e.k ? Object.assign({}, e, { text: st(L, e.k, e.p) }) : e)),
+    fail,
     failCode: login.errorCode,
     account: login.account,
     exitCode: login.exitCode,
@@ -1262,7 +1342,7 @@ function loginOnData(d) {
 
   if (!login.sentCodeEvent && /Sending Code\.\.\./.test(plain)) {
     login.sentCodeEvent = true;
-    pushLoginEvent('info', '验证码已发送，请到你 Telegram 的其他设备 / App 里查看');
+    pushLoginEvent('info', K('srv.login.sentCode'));
   }
 
   if (!login.proc || login.awaiting) return;
@@ -1287,35 +1367,36 @@ function loginOnData(d) {
   login.state = 'waiting';
   login.seq++;
   pushLoginEvent('prompt', label, kind);
-  armLoginTimer(300000, '等待输入超时（5 分钟），已自动取消');
+  armLoginTimer(300000, 'srv.login.inputTimeout');
 }
 
+// 返回 { k, p }（界面语言无关），由 snapshot 按请求语言翻译
 function loginFriendlyError(codeName, text, exitCode, signal) {
-  const t = String(text || '');
+  const txt = String(text || '');
   if (codeName) {
     const map = {
-      PHONE_CODE_INVALID: '验证码不对，请点「重新开始」再获取一条新验证码',
-      PHONE_CODE_EXPIRED: '验证码已过期，请点「重新开始」',
-      PHONE_CODE_EMPTY: '验证码不能为空，请重新开始',
-      PASSWORD_HASH_INVALID: '两步验证密码不对，请重新开始',
-      SESSION_PASSWORD_NEEDED: '该账号开启了两步验证，请重新开始并按提示填写 2FA 密码',
-      PHONE_NUMBER_INVALID: '手机号格式不对，请重新开始并填写含国家区号的号码（如 +12025550123）',
-      PHONE_NUMBER_BANNED: '这个手机号已被 Telegram 封禁',
-      PHONE_PASSWORD_FLOOD: '尝试次数过多，请稍后再试',
-      USER_DEACTIVATED: '这个账号已注销',
-      AUTH_RESTART: 'Telegram 要求重新走一遍登录流程，请点「重新开始」',
-      AUTH_KEY_UNREGISTERED: '会话已失效，请点「重新开始」',
+      PHONE_CODE_INVALID: 'srv.login.codeInvalid',
+      PHONE_CODE_EXPIRED: 'srv.login.codeExpired',
+      PHONE_CODE_EMPTY: 'srv.login.codeEmpty',
+      PASSWORD_HASH_INVALID: 'srv.login.pwHashInvalid',
+      SESSION_PASSWORD_NEEDED: 'srv.login.pwNeeded',
+      PHONE_NUMBER_INVALID: 'srv.login.phoneInvalid',
+      PHONE_NUMBER_BANNED: 'srv.login.phoneBanned',
+      PHONE_PASSWORD_FLOOD: 'srv.login.floodPw',
+      USER_DEACTIVATED: 'srv.login.deactivated',
+      AUTH_RESTART: 'srv.login.authRestart',
+      AUTH_KEY_UNREGISTERED: 'srv.login.keyUnregistered',
     };
-    if (map[codeName]) return map[codeName];
+    if (map[codeName]) return K(map[codeName]);
     const flood = /^(?:FLOOD|FLOOD_PREMIUM)_WAIT_(\d+)$/.exec(codeName);
-    if (flood) return '操作太频繁，请等 ' + flood[1] + ' 秒后再试';
-    return 'Telegram 返回错误：' + codeName;
+    if (flood) return K('srv.login.floodWait', { sec: flood[1] });
+    return K('srv.login.rpcError', { code: codeName });
   }
-  if (/context canceled/i.test(t)) return '登录已取消';
-  if (/dial tcp|i\/o timeout|connection refused|connection reset|proxyconnect|socks connect|EOF|no such host|deadline exceeded/i.test(t)) {
-    return '连不上 Telegram：多半是代理没开或地址不对，请检查代理设置后重试';
+  if (/context canceled/i.test(txt)) return K('srv.login.cancelled');
+  if (/dial tcp|i\/o timeout|connection refused|connection reset|proxyconnect|socks connect|EOF|no such host|deadline exceeded/i.test(txt)) {
+    return K('srv.login.netFail');
   }
-  return '登录失败（退出码 ' + exitCode + (signal ? '，' + signal : '') + '），请重试';
+  return K('srv.login.failedExit', { code: exitCode, signal: signal ? '，' + signal : '' });
 }
 
 async function finishLoginSuccess() {
@@ -1333,8 +1414,8 @@ async function finishLoginSuccess() {
   if (!syncOk) {
     login.state = 'failed';
     login.endedAt = Date.now();
-    login.error = '登录凭证已写入主库，但副本被残留 tdl 进程占用未能更新。请关闭本窗口后用 taskkill /IM tdl.exe /F 清理残留进程，再重启 start.bat（无需重新登录）。';
-    pushLoginEvent('error', login.error);
+    setLoginError('srv.login.copySyncFail');
+    pushLoginEvent('error', K('srv.login.copySyncFail'));
     return;
   }
   loginCache = { at: Date.now(), ok: true, everOk: true };
@@ -1343,9 +1424,9 @@ async function finishLoginSuccess() {
   sync.last = null;
   if (login.state === 'cancelled') return;
   login.state = 'success';
-  login.error = '';
+  setLoginError('');
   login.seq++;
-  pushLoginEvent('ok', '登录成功：' + login.account);
+  pushLoginEvent('ok', K('srv.login.successAccount', { account: login.account }));
   console.log('[login] success ' + login.account + ' proxy=' + (maskProxy(login.proxy) || '(direct)'));
   // 新登录主库只有 auth key、缺 peers access_hash 缓存：后台给 dl / serve 副本各预热一次，避免首次下载/预览踩 peer 解析失败
   setTimeout(async () => {
@@ -1372,21 +1453,22 @@ function loginOnClose(p, code, signal) {
   const okMatch = /Login successfully!\s*ID:\s*(\d+),\s*Username:\s*([^\s\r\n\x00-\x1f]*)/i.exec(text);
   if (okMatch) {
     login.account = okMatch[2] ? okMatch[1] + ' @' + okMatch[2] : 'ID ' + okMatch[1];
-    login.error = '';
+    setLoginError('');
     finishLoginSuccess().catch((e) => {
       console.error('[login] post success error: ' + e.message);
       login.state = 'failed';
-      login.error = '登录成功但同步会话副本失败：' + e.message;
-      pushLoginEvent('error', login.error);
+      setLoginError('srv.login.copySyncFailMsg', { err: e.message });
+      pushLoginEvent('error', K('srv.login.copySyncFailMsg', { err: e.message }));
     });
     return;
   }
   const errCode = (/rpc error code \d+: ([A-Z0-9_]+)/.exec(text) || [])[1] || '';
   login.errorCode = errCode;
-  login.error = loginFriendlyError(errCode, text, code, signal);
+  const fe = loginFriendlyError(errCode, text, code, signal);
+  setLoginError(fe.k, fe.p);
   login.state = 'failed';
   login.seq++;
-  pushLoginEvent('error', login.error);
+  pushLoginEvent('error', fe);
   console.error('[login] failed code=' + code + ' rpc=' + errCode);
 }
 
@@ -1400,39 +1482,40 @@ function spawnLoginProcess(proxy) {
     cmd = c[0];
     argv = c.slice(1).concat(args);
   } else {
-    if (!WINPTY) throw new Error('没有找到 winpty（Git for Windows 自带）');
+    if (!WINPTY) throw new Error(st(bgLang, 'srv.login.noWinpty'));
     cmd = WINPTY;
     argv = ['-Xallow-non-tty', TDL].concat(args);
   }
   return spawn(cmd, argv, { cwd: ROOT, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
-function startLogin(proxyInput) {
-  if (login.proc) return { ok: false, error: '登录流程已经开始了：按当前提示继续填写，或先取消再重来' };
-  if (!process.env.TDL_LOGIN_CMD && !WINPTY) return { ok: false, error: '没找到 winpty（Git for Windows 组件），可点弹窗左下角「用系统终端登录」完成登录' };
+function startLogin(proxyInput, lang) {
+  const L = lang || 'zh-CN';
+  if (login.proc) return { ok: false, error: st(L, 'srv.login.busy') };
+  if (!process.env.TDL_LOGIN_CMD && !WINPTY) return { ok: false, error: st(L, 'srv.login.noWinptyHint') };
   let proxy = getProxy();
   if (proxyInput !== undefined && proxyInput !== null) {
     const n = normalizeProxy(proxyInput);
-    if (n === null) return { ok: false, error: '代理格式不对，应类似 socks5://127.0.0.1:1080（留空表示直连）' };
+    if (n === null) return { ok: false, error: st(L, 'srv.proxy.badFormat') };
     if (n !== settings.proxy) { settings.proxy = n; saveSettings(); }
     proxy = n;
   }
   Object.assign(login, {
     proc: null, stdin: null, state: 'starting', label: '', hint: '', kind: '', awaiting: false,
     plain: '', all: '', events: [], startedAt: Date.now(), endedAt: 0, exitCode: null,
-    error: '', errorCode: '', account: '', sentCodeEvent: false, proxy, seq: login.seq + 1,
+    error: '', errorKey: '', errorVars: null, errorCode: '', account: '', sentCodeEvent: false, proxy, seq: login.seq + 1,
   });
   login.events = [];
-  pushLoginEvent('info', '开始登录 · 验证码模式（tdl 独立会话，不影响桌面版）');
-  pushLoginEvent('info', '代理：' + (maskProxy(proxy) || '不使用代理（直连）'));
+  pushLoginEvent('info', K('srv.login.started'));
+  pushLoginEvent('info', K('srv.login.proxyLine', { proxy: maskProxy(proxy) || st(L, 'srv.login.direct') }));
   let p;
   try { p = spawnLoginProcess(proxy); }
   catch (e) {
     login.state = 'failed';
     login.endedAt = Date.now();
-    login.error = '无法启动 tdl 登录：' + e.message;
-    pushLoginEvent('error', login.error);
-    return { ok: false, error: login.error };
+    setLoginError('srv.login.spawnFail', { err: e.message });
+    pushLoginEvent('error', K('srv.login.spawnFail', { err: e.message }));
+    return { ok: false, error: st(L, 'srv.login.spawnFail', { err: e.message }) };
   }
   login.proc = p;
   login.stdin = p.stdin;
@@ -1444,37 +1527,38 @@ function startLogin(proxyInput) {
     login.state = 'failed';
     login.endedAt = Date.now();
     login.awaiting = false;
-    login.error = '无法启动 tdl 登录：' + e.message;
+    setLoginError('srv.login.spawnFail', { err: e.message });
     clearTimeout(login.timer);
-    pushLoginEvent('error', login.error);
+    pushLoginEvent('error', K('srv.login.spawnFail', { err: e.message }));
   });
   p.on('close', (code, signal) => loginOnClose(p, code, signal));
-  armLoginTimer(60000, '连接超时：60 秒内没连上 Telegram，请检查代理后重试');
+  armLoginTimer(60000, 'srv.login.connectTimeout');
   return { ok: true };
 }
 
-function submitLoginInput(raw) {
-  if (!login.proc || !login.awaiting) return { ok: false, error: '当前没有在等待输入' };
+function submitLoginInput(raw, lang) {
+  const L = lang || 'zh-CN';
+  if (!login.proc || !login.awaiting) return { ok: false, error: st(L, 'srv.login.notAwaiting') };
   const kind = login.kind;
   let v = String(raw == null ? '' : raw).trim();
-  if (!v) return { ok: false, error: '请先填写内容再发送' };
+  if (!v) return { ok: false, error: st(L, 'srv.login.emptyInput') };
   if (kind === 'phone') {
     v = v.replace(/[\s\-()]/g, '');
-    if (!/^\+\d{7,15}$/.test(v)) return { ok: false, error: '手机号格式不对：要带国家区号的 + 号，例如 +12025550123' };
+    if (!/^\+\d{7,15}$/.test(v)) return { ok: false, error: st(L, 'srv.login.phoneFormat') };
   } else if (kind === 'code') {
     v = v.replace(/\s+/g, '');
-    if (!/^[A-Za-z0-9]{3,12}$/.test(v)) return { ok: false, error: '验证码应为 3–12 位数字或字母' };
+    if (!/^[A-Za-z0-9]{3,12}$/.test(v)) return { ok: false, error: st(L, 'srv.login.codeFormat') };
   } else if (kind === 'password') {
-    if (!v) return { ok: false, error: '请输入两步验证密码' };
+    if (!v) return { ok: false, error: st(L, 'srv.login.needPassword') };
   }
   try { login.stdin.write(v + '\r\n'); }
-  catch (e) { return { ok: false, error: '写入登录进程失败：' + e.message }; }
+  catch (e) { return { ok: false, error: st(L, 'srv.login.writeFail', { err: e.message }) }; }
   const shown = (kind === 'code' || kind === 'password') ? '•'.repeat(Math.min(12, Math.max(4, v.length))) : v;
   pushLoginEvent('input', shown, kind);
   login.awaiting = false;
   login.state = 'verifying';
   login.seq++;
-  armLoginTimer(120000, '等待 Telegram 响应超时，请检查网络 / 代理后重试');
+  armLoginTimer(120000, 'srv.login.respTimeout');
   return { ok: true };
 }
 
@@ -1487,13 +1571,14 @@ function batEscape(v) {
   return String(v).replace(/%/g, '%%').replace(/"/g, '');
 }
 
-function startTerminalLogin(proxyInput) {
-  if (login.proc) return { ok: false, error: '网页登录正在进行中，请先取消后再用终端登录' };
-  if (terminalLogin.active) return { ok: false, error: '系统终端登录窗口已经打开，请在该窗口完成登录（或先取消）' };
+function startTerminalLogin(proxyInput, lang) {
+  const L = lang || 'zh-CN';
+  if (login.proc) return { ok: false, error: st(L, 'srv.login.webInProgress') };
+  if (terminalLogin.active) return { ok: false, error: st(L, 'srv.login.terminalActive') };
   let proxy = getProxy();
   if (proxyInput !== undefined && proxyInput !== null) {
     const n = normalizeProxy(proxyInput);
-    if (n === null) return { ok: false, error: '代理格式不对，应类似 socks5://127.0.0.1:1080（留空表示直连）' };
+    if (n === null) return { ok: false, error: st(L, 'srv.proxy.badFormat') };
     if (n !== settings.proxy) { settings.proxy = n; saveSettings(); }
     proxy = n;
   }
@@ -1522,25 +1607,25 @@ function startTerminalLogin(proxyInput) {
     '',
   ].join('\r\n');
   try { fs.writeFileSync(TERMINAL_LOGIN_BAT, bat, 'utf8'); }
-  catch (e) { return { ok: false, error: '无法写入终端登录脚本：' + e.message }; }
+  catch (e) { return { ok: false, error: st(L, 'srv.login.batFail', { err: e.message }) }; }
 
   clearTimeout(login.timer);
   Object.assign(login, {
     proc: null, stdin: null, state: 'starting', label: '', hint: '', kind: '', awaiting: false,
     plain: '', all: '', events: [], startedAt: Date.now(), endedAt: 0, exitCode: null,
-    error: '', errorCode: '', account: '', proxy, seq: login.seq + 1,
+    error: '', errorKey: '', errorVars: null, errorCode: '', account: '', proxy, seq: login.seq + 1,
   });
-  pushLoginEvent('info', '已请求打开系统终端登录窗口（不依赖 winpty / Git for Windows）');
-  pushLoginEvent('info', '请在弹出的命令行窗口中输入手机号、验证码与可选 2FA；成功后浏览器自动同步');
+  pushLoginEvent('info', K('srv.login.terminalRequested'));
+  pushLoginEvent('info', K('srv.login.terminalInstructions'));
 
   let p;
   try {
     p = spawn('cmd.exe', ['/d', '/c', TERMINAL_LOGIN_BAT], { detached: true, stdio: 'ignore', windowsHide: false });
   } catch (e) {
     login.state = 'failed';
-    login.error = '无法打开系统终端窗口：' + e.message;
-    pushLoginEvent('error', login.error);
-    return { ok: false, error: login.error };
+    setLoginError('srv.login.terminalOpenFail', { err: e.message });
+    pushLoginEvent('error', K('srv.login.terminalOpenFail', { err: e.message }));
+    return { ok: false, error: st(L, 'srv.login.terminalOpenFail', { err: e.message }) };
   }
   terminalLogin.proc = p;
   terminalLogin.active = true;
@@ -1548,8 +1633,8 @@ function startTerminalLogin(proxyInput) {
     terminalLogin.proc = null;
     terminalLogin.active = false;
     login.state = 'failed';
-    login.error = '系统终端窗口异常退出：' + e.message;
-    pushLoginEvent('error', login.error);
+    setLoginError('srv.login.terminalExitFail', { err: e.message });
+    pushLoginEvent('error', K('srv.login.terminalExitFail', { err: e.message }));
   });
   p.on('close', () => {
     terminalLogin.proc = null;
@@ -1560,7 +1645,7 @@ function startTerminalLogin(proxyInput) {
       login.state = 'cancelled';
       login.endedAt = Date.now();
       login.seq++;
-      pushLoginEvent('info', '终端登录窗口已关闭（未完成登录）');
+      pushLoginEvent('info', K('srv.login.terminalClosed'));
     }
     maybeSyncTerminalLogin();
   });
@@ -1580,14 +1665,15 @@ async function maybeSyncTerminalLogin() {
     await finishLoginSuccess();
   } catch (e) {
     login.state = 'failed';
-    login.error = '终端登录后会话同步失败：' + (e && e.message || e);
-    pushLoginEvent('error', login.error);
+    setLoginError('srv.login.terminalSyncFail', { err: (e && e.message) || e });
+    pushLoginEvent('error', K('srv.login.terminalSyncFail', { err: (e && e.message) || e }));
   } finally {
     terminalLogin.syncing = false;
   }
 }
 
-function cancelLogin(msg) {
+function cancelLogin(lang) {
+  const L = lang || 'zh-CN';
   clearTimeout(login.timer);
   if (terminalLogin.proc) {
     const pid = terminalLogin.proc.pid;
@@ -1597,20 +1683,22 @@ function cancelLogin(msg) {
   }
   if (!login.proc) {
     if (login.state === 'starting' || login.state === 'waiting' || login.state === 'verifying') login.state = 'cancelled';
-    return loginSnapshot();
+    return loginSnapshot(L);
   }
   login.state = 'cancelled';
   login.endedAt = Date.now();
   login.awaiting = false;
   login.seq++;
   try { login.proc.kill(); } catch (e) {}
-  pushLoginEvent('info', msg || '已取消登录');
-  return loginSnapshot();
+  pushLoginEvent('info', K('srv.login.cancelledInfo'));
+  return loginSnapshot(L);
 }
 
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://127.0.0.1');
   const p = u.pathname;
+  const lang = reqLang(req);
+  bgLang = lang;
 
   try {
     if (p === '/' || p === '/index.html') return serveStatic(res, 'index.html');
@@ -1624,44 +1712,44 @@ const server = http.createServer(async (req, res) => {
         version: (v.out.match(/Version:\s*(\S+)/) || [])[1] || 'unknown',
         tdlPath: TDL,
         serve: !!state.serve.proc,
-        jobs: [...state.jobs.values()].map((j) => ({ id: j.id, name: j.name, state: j.state, total: j.total, got: j.got, done: j.done })),
+        jobs: [...state.jobs.values()].map((j) => ({ id: j.id, name: loc(lang, j.nameKey ? K(j.nameKey, j.nameVars) : j.name), state: j.state, total: j.total, got: j.got, done: j.done })),
       });
     }
 
     /* ---- 网页登录 / 代理设置 ---- */
     if (p === '/api/login') {
       if (terminalLogin.active) maybeSyncTerminalLogin().catch(() => {});
-      return json(res, 200, Object.assign({ ok: true }, loginSnapshot()));
+      return json(res, 200, Object.assign({ ok: true }, loginSnapshot(lang)));
     }
 
     if (p === '/api/login/start' && req.method === 'POST') {
       const b = await readBody(req);
       const hasProxy = b && Object.prototype.hasOwnProperty.call(b, 'proxy');
-      const r = startLogin(hasProxy ? b.proxy : undefined);
-      return json(res, 200, Object.assign({}, loginSnapshot(), { ok: r.ok, error: r.error || '' }));
+      const r = startLogin(hasProxy ? b.proxy : undefined, lang);
+      return json(res, 200, Object.assign({}, loginSnapshot(lang), { ok: r.ok, error: r.error || '' }));
     }
 
     if (p === '/api/login/terminal' && req.method === 'POST') {
       const b = await readBody(req);
       const hasProxy = b && Object.prototype.hasOwnProperty.call(b, 'proxy');
-      const r = startTerminalLogin(hasProxy ? b.proxy : undefined);
-      return json(res, 200, Object.assign({}, loginSnapshot(), { ok: r.ok, error: r.error || '' }));
+      const r = startTerminalLogin(hasProxy ? b.proxy : undefined, lang);
+      return json(res, 200, Object.assign({}, loginSnapshot(lang), { ok: r.ok, error: r.error || '' }));
     }
 
     if (p === '/api/login/input' && req.method === 'POST') {
       const b = await readBody(req);
-      const r = submitLoginInput(b.value);
-      return json(res, 200, Object.assign({}, loginSnapshot(), { ok: r.ok, error: r.error || '' }));
+      const r = submitLoginInput(b.value, lang);
+      return json(res, 200, Object.assign({}, loginSnapshot(lang), { ok: r.ok, error: r.error || '' }));
     }
 
     if (p === '/api/login/cancel' && req.method === 'POST') {
-      return json(res, 200, Object.assign({}, cancelLogin(), { ok: true, error: '' }));
+      return json(res, 200, Object.assign({}, cancelLogin(lang), { ok: true, error: '' }));
     }
 
     if (p === '/api/proxy' && req.method === 'POST') {
       const b = await readBody(req);
       const n = normalizeProxy(b.proxy);
-      if (n === null) return json(res, 200, { ok: false, error: '代理格式不对，应类似 socks5://127.0.0.1:1080（留空表示直连）' });
+      if (n === null) return json(res, 200, { ok: false, error: st(lang, 'srv.proxy.badFormat') });
       const changed = n !== settings.proxy;
       settings.proxy = n;
       saveSettings();
@@ -1678,30 +1766,30 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/proxy/test' && req.method === 'POST') {
       const b = await readBody(req);
       const proxy = normalizeProxy(b.proxy);
-      if (proxy === null) return json(res, 200, { ok: false, error: '代理格式不对，应类似 socks5://127.0.0.1:1080' });
-      if (!proxy) return json(res, 200, { ok: false, error: '没有填写代理（留空表示直连，不需要测试代理）' });
-      try { return json(res, 200, await testProxyHandshake(proxy)); }
-      catch (e) { return json(res, 200, { ok: false, error: '代理地址解析失败' }); }
+      if (proxy === null) return json(res, 200, { ok: false, error: st(lang, 'srv.proxy.badFormatShort') });
+      if (!proxy) return json(res, 200, { ok: false, error: st(lang, 'srv.proxy.empty') });
+      try { return json(res, 200, await testProxyHandshake(proxy, lang)); }
+      catch (e) { return json(res, 200, { ok: false, error: st(lang, 'srv.proxy.parseFail') }); }
     }
 
     if (p === '/api/chats') {
       const force = /[?&]force=1/.test(req.url || '');
-      if (!force && state.chatsCache && Date.now() - state.chatsCache.at < 120000) {
+      if (!force && state.chatsCache && state.chatsCache.lang === lang && Date.now() - state.chatsCache.at < 120000) {
         return json(res, 200, state.chatsCache.data);
       }
       const r = await tdl(['chat', 'ls', '-o', 'json'], 90000);
-      if (r.code !== 0) return json(res, 200, { ok: false, error: (r.err || r.out || '未登录或获取失败').slice(0, 600) });
+      if (r.code !== 0) return json(res, 200, { ok: false, error: (r.err || r.out || st(lang, 'srv.err.chatsNotLogged')).slice(0, 600) });
       let raw;
-      try { raw = JSON.parse(r.out); } catch (e) { return json(res, 200, { ok: false, error: '会话列表解析失败' }); }
-      const payload = { ok: true, chats: normalizeChats(raw) };
-      state.chatsCache = { at: Date.now(), data: payload };
+      try { raw = JSON.parse(r.out); } catch (e) { return json(res, 200, { ok: false, error: st(lang, 'srv.err.chatsParseFail') }); }
+      const payload = { ok: true, chats: normalizeChats(raw, lang) };
+      state.chatsCache = { at: Date.now(), data: payload, lang };
       loginCache.ok = true; loginCache.everOk = true; loginCache.at = Date.now();
       return json(res, 200, payload);
     }
 
     if (p === '/api/export' && req.method === 'POST') {
       const b = await readBody(req);
-      if (!b.chatId) return json(res, 400, { ok: false, error: '缺少 chatId' });
+      if (!b.chatId) return json(res, 400, { ok: false, error: st(lang, 'srv.err.needChatId') });
       const wantCount = Number(b.count) || 200;
       const modeTag = b.mode === 'last' ? 'last' + wantCount : 'all';
       const cacheKey = String(b.chatId) + '|' + modeTag;
@@ -1729,10 +1817,10 @@ const server = http.createServer(async (req, res) => {
         activeExportKill = () => { aborted = true; kill(); };
       });
       activeExportKill = null;
-      if (aborted) return json(res, 200, { ok: false, aborted: true, error: '已取消（切换到了别的会话）' });
-      if (r.code !== 0) return json(res, 200, { ok: false, error: (r.err || r.out || '导出失败').slice(0, 800) });
+      if (aborted) return json(res, 200, { ok: false, aborted: true, error: st(lang, 'srv.err.exportAborted') });
+      if (r.code !== 0) return json(res, 200, { ok: false, error: (r.err || r.out || st(lang, 'srv.err.exportFail')).slice(0, 800) });
       let raw;
-      try { raw = JSON.parse(fs.readFileSync(out, 'utf8')); } catch (e) { return json(res, 200, { ok: false, error: '导出文件解析失败' }); }
+      try { raw = JSON.parse(fs.readFileSync(out, 'utf8')); } catch (e) { return json(res, 200, { ok: false, error: st(lang, 'srv.err.exportParseFail') }); }
       const norms = normalizeMessages(raw);
       const src = path.basename(out);
       const item = { file: out, raw, norms, title: b.title || String(b.chatId) };
@@ -1752,15 +1840,15 @@ const server = http.createServer(async (req, res) => {
       const b = await readBody(req);
       const key = String(b.src || '');
       const item = state.exports.get(key);
-      if (!item) return json(res, 404, { ok: false, error: '先载入该会话的消息' });
+      if (!item) return json(res, 404, { ok: false, error: st(lang, 'srv.err.loadFirst') });
       const ok = await ensureServe(item.file, !!b.force);
-      return json(res, 200, { ok, port: SERVE_PORT, error: ok ? '' : (state.serve.err || '预览串流启动失败') });
+      return json(res, 200, { ok, port: SERVE_PORT, error: ok ? '' : (state.serve.err || st(lang, 'srv.serve.startFail')) });
     }
 
     if (p === '/api/download' && req.method === 'POST') {
       const b = await readBody(req);
       const item = state.exports.get(String(b.src || ''));
-      if (!item) return json(res, 404, { ok: false, error: '先载入该会话的消息' });
+      if (!item) return json(res, 404, { ok: false, error: st(lang, 'srv.err.loadFirst') });
       const r = startDownloadJob(item, b.ids || [], { dir: b.dir, threads: b.threads, limit: b.limit, delay: b.delay, title: b.title });
       if (r.error) return json(res, 200, { ok: false, error: r.error });
       return json(res, 200, { ok: true, jobId: r.jobId, total: r.total, dir: r.dir });
@@ -1779,16 +1867,16 @@ const server = http.createServer(async (req, res) => {
         lastRun: sync.lastRun,
         lastCount: sync.lastCount,
         runs: sync.runs,
-        err: sync.err,
+        err: loc(lang, sync.err),
         newIds: sync.newIds,
       });
     }
 
     if (p === '/api/sync/start' && req.method === 'POST') {
       const b = await readBody(req);
-      if (!b.chatId && !sync.chatId) return json(res, 200, { ok: false, error: '先在左侧选一个会话，再开启自动跟进' });
+      if (!b.chatId && !sync.chatId) return json(res, 200, { ok: false, error: st(lang, 'srv.err.syncPickChat') });
       const logged = await checkLogin(false);
-      if (!logged) return json(res, 200, { ok: false, error: '还没登录 tdl：点页面左下角「登录 tdl」在网页里登录后再开启自动跟进' });
+      if (!logged) return json(res, 200, { ok: false, error: st(lang, 'srv.err.syncNotLogged') });
       startSync(b);
       return json(res, 200, { ok: true, interval: sync.interval, mode: sync.mode, title: sync.title, chatId: sync.chatId });
     }
@@ -1825,7 +1913,7 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/api/sync/latest') {
       const l = sync.last;
-      if (!l || String(l.chatId) !== String(sync.chatId)) return json(res, 200, { ok: false, error: '暂无同步清单' });
+      if (!l || String(l.chatId) !== String(sync.chatId)) return json(res, 200, { ok: false, error: st(lang, 'srv.err.syncNoLatest') });
       return json(res, 200, { ok: true, chatId: l.chatId, src: l.src, at: l.at, title: l.title, messages: l.norms, newIds: sync.newIds });
     }
 
@@ -1845,8 +1933,8 @@ const server = http.createServer(async (req, res) => {
           const waitSec = j.state === 'running' ? Math.max(0, Math.floor((Date.now() - (j.lastAdvanceAt || j.runStart || Date.now())) / 1000)) : 0;
           const elapsed = j.elapsedMs != null ? j.elapsedMs : (j.runStart ? Date.now() - j.runStart : 0);
           return {
-            id: j.id, name: j.name, state: j.state, total: j.total, got: j.got || 0, done: j.done, dir: j.dir,
-            added: j.added, err: j.err,
+            id: j.id, name: j.nameKey ? st(lang, j.nameKey, j.nameVars) : j.name, state: j.state, total: j.total, got: j.got || 0, done: j.done, dir: j.dir,
+            added: j.added, err: jobErr(j, lang),
             pct: Math.round(pct * 10) / 10,
             speed,
             count: j.count || 0,
@@ -1854,7 +1942,7 @@ const server = http.createServer(async (req, res) => {
             cur: j.cur || '',
             waitSec,
             elapsed: Math.round((elapsed || 0) / 1000),
-            tail: (j.lines || []).slice(-3).join(' ').replace(/\s+/g, ' ').slice(-200),
+            tail: (j.lines || []).slice(-3).map((x) => loc(lang, x)).join(' ').replace(/\s+/g, ' ').slice(-200),
           };
         }),
       });
@@ -1863,13 +1951,13 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/jobs/resume' && req.method === 'POST') {
       const b = await readBody(req);
       const j = state.jobs.get(Number(b.jobId));
-      if (!j) return json(res, 200, { ok: false, error: '任务不存在（可能已重启服务，请重新勾选下载）' });
-      if (j.state === 'running' || j.state === 'queued') return json(res, 200, { ok: false, error: '任务正在运行中' });
+      if (!j) return json(res, 200, { ok: false, error: st(lang, 'srv.err.jobNotFound') });
+      if (j.state === 'running' || j.state === 'queued') return json(res, 200, { ok: false, error: st(lang, 'srv.err.jobRunning') });
       if (j.subFile && Array.isArray(j.dlArgs)) {
-        if (!fs.existsSync(j.subFile)) return json(res, 200, { ok: false, error: '下载清单文件已丢失，请回到会话重新勾选下载' });
-        j.done = 0; j.stopped = 0; j.state = 'queued'; j.err = ''; j.lines = [];
+        if (!fs.existsSync(j.subFile)) return json(res, 200, { ok: false, error: st(lang, 'srv.err.subsetLost') });
+        j.done = 0; j.stopped = 0; j.state = 'queued'; j.err = ''; j.errKey = ''; j.errVars = null; j.lines = [];
         j.got = 0; j.pct = 0; j.base = -1; j.added = 0; j.elapsedMs = 0;
-        j.stallRetried = false; j.failReason = ''; j.internalRestart = false;
+        j.stallRetried = false; j.failReason = ''; j.failReasonKey = ''; j.internalRestart = false;
         launchDownloadProc(j, j.dlArgs.filter((a) => a !== '--takeout'));
         return json(res, 200, { ok: true });
       }
@@ -1877,9 +1965,9 @@ const server = http.createServer(async (req, res) => {
         watch.seen.delete(j.url);
         const ok = enqueueUrl(j.url);
         if (ok) state.jobs.delete(j.id);
-        return json(res, 200, ok ? { ok: true, requeued: true } : { ok: false, error: '未能重新加入队列' });
+        return json(res, 200, ok ? { ok: true, requeued: true } : { ok: false, error: st(lang, 'srv.err.requeueFail') });
       }
-      return json(res, 200, { ok: false, error: '该任务不支持一键续传，请重新发起下载' });
+      return json(res, 200, { ok: false, error: st(lang, 'srv.err.noResume') });
     }
 
     if (p === '/api/jobs/stop' && req.method === 'POST') {
@@ -1917,10 +2005,10 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/watch/add' && req.method === 'POST') {
       const b = await readBody(req);
       const m = LINK_RE.exec(String(b.url || ''));
-      if (!m) return json(res, 400, { ok: false, error: '不是有效的 Telegram 消息链接' });
+      if (!m) return json(res, 400, { ok: false, error: st(lang, 'srv.err.badLink') });
       if (b.dir) { watch.dir = String(b.dir); fs.mkdirSync(watch.dir, { recursive: true }); }
       const logged = await checkLogin(false);
-      if (!logged) return json(res, 200, { ok: false, error: '还没登录 tdl：点页面左下角「登录 tdl」在网页里登录后再捕获下载' });
+      if (!logged) return json(res, 200, { ok: false, error: st(lang, 'srv.err.clipNotLogged') });
       const dup = watch.seen.has(m[0]);
       const ok = enqueueUrl(m[0]);
       return json(res, 200, { ok, dup, url: m[0] });
@@ -1962,9 +2050,9 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/library/reveal' && req.method === 'POST') {
       const b = await readBody(req);
       const abs = String(b.path || '');
-      if (!libPaths.has(abs)) return json(res, 403, { ok: false, error: '不在下载记录中' });
+      if (!libPaths.has(abs)) return json(res, 403, { ok: false, error: st(lang, 'srv.err.notInLib') });
       try { if (!fs.statSync(abs).isFile()) throw new Error('not file'); }
-      catch (e) { return json(res, 200, { ok: false, error: '文件已被移动或删除' }); }
+      catch (e) { return json(res, 200, { ok: false, error: st(lang, 'srv.err.fileMoved') }); }
       try {
         // 必须把 /select, 和路径拆成两个参数。合成一个时 Node 会因路径含空格
         // 给整段加引号（"/select,C:\a b.mp4"），explorer 认不出开关就会退回默认的「文档」。

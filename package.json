@@ -1,12 +1,12 @@
 {
   "name": "tdl-webui",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "private": true,
   "description": "Local Web UI for tdl (Telegram Downloader): browse, preview, selective download, auto-follow and clipboard capture.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check public/app.js"
+    "check": "node --check server.js && node --check public/app.js && node --check public/i18n.js && node scripts/check-i18n.js"
   },
   "engines": {
     "node": ">=18"

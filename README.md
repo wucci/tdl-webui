@@ -17,6 +17,7 @@
 - **剪贴板链接捕获**：监听剪贴板中的 `https://t.me/...` 消息链接并自动去重入队下载（也可手动提交链接）。
 - **网页内登录 + 系统终端登录**：支持网页弹窗内 `-T code` 登录或一键弹出原生 Windows 命令行登录（无需 Git/winpty）；登录后后台自动预热 `dl` / `serve` 副本会话缓存。
 - **真实代理握手测试**：不只测 TCP 端口，而是实际做 SOCKS5 方法协商 / HTTP CONNECT 并经代理连接 Telegram DC，能识别 `http://` 与 `socks5://` 前缀填反、407 认证等问题；日志与事件流自动掩码代理账密。
+- **多语言界面（12 种）**：简体中文、繁體中文、English、日本語、한국어、Español、Français、Deutsch、Português、Русский、العربية（RTL）、हिन्दी。默认跟随系统语言，可在「登录 tdl / 代理设置」弹层顶部随时切换，立即生效并记住（服务端返回的提示与错误也随界面语言本地化）。新增语言只需在 `public/i18n/` 放一份同键 JSON 并登记到 `public/i18n.js` 与 `server.js` 的 `I18N_LANGS`。
 - **零第三方 npm 依赖**：后端只用 Node 原生 `http` / `fs` / `child_process` 等内置模块，前端为原生 HTML/CSS/JS，无需 `npm install`。
 
 ## ⚠️ 使用边界与合规提示
@@ -52,7 +53,7 @@ flowchart LR
 
 适合不想装 Node、也不想单独下载 tdl 的用户：
 
-1. 打开本仓库的 **Releases** 页面（https://github.com/wucci/tdl-webui/releases ），下载 `tdl-webui-v0.1.3-win-x64.zip`。
+1. 打开本仓库的 **Releases** 页面（https://github.com/wucci/tdl-webui/releases ），下载 `tdl-webui-v0.2.0-win-x64.zip`。
 2. 解压到任意目录（路径建议不要放在需要管理员权限的系统目录）。
 3. 双击 **`start.bat`**，浏览器会自动打开 `http://127.0.0.1:8787`（如未自动打开，手动访问该地址即可）。
 
@@ -126,6 +127,11 @@ node server.js
 ├── tdl.exe            # 内置官方原版 tdl v0.20.4（SHA-256 已核验）
 ├── start.bat          # Windows 一键启动脚本（优先用本地 node.exe，回退系统 Node）
 ├── clipwatch.ps1      # Windows 剪贴板轮询脚本（输出 Base64 行给后端）
+├── public/
+│   ├── i18n.js        # 前端多语言运行时（跟随系统 / 手动切换 / RTL 支持）
+│   └── i18n/          # 12 种语言包 JSON（zh-CN、zh-TW、en、ja、ko、es、fr、de、pt、ru、ar、hi）
+├── scripts/
+│   └── check-i18n.js  # 语言包键名与占位符一致性校验脚本
 ├── package.json       # 仅声明元数据与 check/start 脚本，无第三方依赖
 ├── LICENSE            # GNU AGPL v3（同时作为上游 tdl 的许可证文本）
 ├── LICENSES/

@@ -17,6 +17,7 @@ A **local web dashboard** built around [iyear/tdl](https://github.com/iyear/tdl)
 - **Clipboard link capture**: PowerShell watcher extracts `https://t.me/...` links locally into a deduplicated queue (can be toggled off).
 - **In-browser or native-terminal login**: Sign in with `tdl login -T code` inside the modal (via `winpty`) or via the "System terminal" button (no Git required). After login, peer caches for `dl`/`serve` copies are warmed in the background.
 - **Real proxy handshake test**: Tests SOCKS5 greeting/auth or HTTP CONNECT to a Telegram DC instead of a bare TCP connect, catching swapped `http://` vs `socks5://` prefixes and 407 auth issues. Proxy credentials are masked in logs/events.
+- **12-language UI**: 简体中文, 繁體中文, English, 日本語, 한국어, Español, Français, Deutsch, Português, Русский, العربية (RTL), हिन्दी. Follows the system language by default and can be switched at the top of the "Sign in to tdl / proxy" dialog (applies instantly and is remembered; server-side prompts and errors localize too). To add a language, drop a JSON file with the same keys into `public/i18n/` and register it in `public/i18n.js` and `I18N_LANGS` in `server.js`.
 - **Zero third-party npm dependencies**: Pure Node.js built-in modules on the backend, vanilla HTML/CSS/JS on the frontend. No `npm install` needed.
 
 ## ⚠️ Responsible Use & Privacy
@@ -39,7 +40,7 @@ See [docs/SECURITY.md](docs/SECURITY.md) for the full security model (Chinese).
 
 ### Option A — Zero-setup portable bundle (Recommended for non-developers)
 
-1. Open **Releases**: https://github.com/wucci/tdl-webui/releases and download `tdl-webui-v0.1.3-win-x64.zip`.
+1. Open **Releases**: https://github.com/wucci/tdl-webui/releases and download `tdl-webui-v0.2.0-win-x64.zip`.
 2. Extract to any folder (avoid admin-only system folders).
 3. Double-click **`start.bat`**. It opens http://127.0.0.1:8787 in your browser automatically.
 
@@ -96,7 +97,9 @@ server.js          HTTP server, tdl process orchestration, session sync, Range p
 tdl.exe            Bundled official tdl v0.20.4 (SHA-256 verified)
 start.bat          Windows launcher (ASCII-only; prefers local node.exe, then system Node)
 clipwatch.ps1      PowerShell clipboard reader (Base64 lines on stdout)
-public/            Frontend (index.html, app.js, style.css)
+public/            Frontend (index.html, app.js, i18n.js, style.css)
+public/i18n/       12 locale JSON files (zh-CN, zh-TW, en, ja, ko, es, fr, de, pt, ru, ar, hi)
+scripts/           check-i18n.js locale key/placeholder consistency checker
 docs/              Configuration, API and security documentation (Chinese)
 LICENSE            GNU AGPL v3
 LICENSES/          Node.js license text (for the portable Release bundle)
