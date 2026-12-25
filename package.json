@@ -1,0 +1,21 @@
+{
+  "name": "tdl-webui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local Web UI for tdl (Telegram Downloader): browse, preview, selective download, auto-follow and clipboard capture.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "check": "node --check server.js && node --check public/app.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wucci/tdl-webui.git"
+  },
+  "bugs": "https://github.com/wucci/tdl-webui/issues",
+  "homepage": "https://github.com/wucci/tdl-webui",
+  "license": "AGPL-3.0-only"
+}

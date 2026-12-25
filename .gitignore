@@ -1,0 +1,27 @@
+# Runtime data, session copies and exports — never commit these
+data/
+storages/
+downloads/
+logs/
+*.log
+*.tmp
+
+# Local environment / settings files
+.env
+.env.local
+config.local.json
+settings.json
+
+# Local binaries and release archives
+node.exe
+tdl.exe
+tdl
+*.zip
+*.7z
+
+# OS / editor files
+Thumbs.db
+Desktop.ini
+.DS_Store
+.idea/
+.vscode/
