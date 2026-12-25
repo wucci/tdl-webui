@@ -11,11 +11,12 @@ A **local web dashboard** built around [iyear/tdl](https://github.com/iyear/tdl)
 - **Three-pane media browser**: Filterable chat sidebar, media bubble stream (images, videos, audio, files, reconstructed album groups), and a right sidebar for jobs / downloaded files.
 - **Flexible export ranges**: Load the latest 200 / 500 / 2000 items or all items. Switching chats automatically aborts a slow in-flight export so the serial tdl queue never gets stuck behind stale requests.
 - **Full-screen viewer**: Wheel zoom anchored at cursor (25%–800%), drag-to-pan, double-click 1:1 / fit, keyboard navigation; large video playback. A proxy layer fixes `tdl --serve` Range quirks (suffix `bytes=-N` and incomplete closed-range responses).
-- **Selective & bulk download**: "Save this" downloads only the selected message IDs (no accidental full-list or whole-album pull), multi-select, select-all-videos, configurable download directory, threads, parallel jobs and anti-flood delay.
-- **Auto-follow (`notify` or `auto`)**: Periodically re-export a target chat. The first run only establishes a baseline; subsequent new items are marked `NEW` or auto-downloaded subject to a size cap. Designed for chats with self-destruct timers.
-- **Clipboard link capture**: A small PowerShell watcher (`clipwatch.ps1`) reads clipboard text locally, extracts `https://t.me/...` links and queues deduplicated downloads. Can also be toggled off or fed URLs manually.
-- **In-browser login**: Sign in with `tdl login -T code` (phone → code → optional 2FA) in a modal. This creates an **independent Telegram session** instead of sharing the Telegram Desktop auth key.
-- **Proxy settings in UI**: Set and TCP-test a proxy (`socks5`, `socks5h`, `http`, `https`, or leave blank for direct). Proxy credentials in URLs are masked in logs and login events.
+- **Selective & bulk download with resume**: "Save this" pulls only selected message IDs; multi-select, select-all-videos, custom dir/threads/concurrency/delay. Stopped or failed jobs have a one-click Resume/Retry button (`--skip-same --continue` skips completed files).
+- **Download & preview self-healing**: Avoids `--takeout` (bypasses `TAKEOUT_INIT_DELAY` cooldowns and an upstream mutex self-deadlock on certain newer sessions). Watchdog tracks real byte/progress advances (`lastAdvanceAt`) rather than 0B progress-bar redraws, auto-reconnecting once after 90s without data. Auto-warms peer `access_hash` caches in `dl`/`serve` session copies and retries once on peer resolution errors (`CHAT_ID_INVALID`, `failed to get result from ...`, etc.).
+- **Auto-follow (`notify` or `auto`)**: Periodically re-export a target chat. First run only sets a baseline; subsequent new items are marked `NEW` or auto-downloaded subject to a size cap.
+- **Clipboard link capture**: PowerShell watcher extracts `https://t.me/...` links locally into a deduplicated queue (can be toggled off).
+- **In-browser or native-terminal login**: Sign in with `tdl login -T code` inside the modal (via `winpty`) or via the "System terminal" button (no Git required). After login, peer caches for `dl`/`serve` copies are warmed in the background.
+- **Real proxy handshake test**: Tests SOCKS5 greeting/auth or HTTP CONNECT to a Telegram DC instead of a bare TCP connect, catching swapped `http://` vs `socks5://` prefixes and 407 auth issues. Proxy credentials are masked in logs/events.
 - **Zero third-party npm dependencies**: Pure Node.js built-in modules on the backend, vanilla HTML/CSS/JS on the frontend. No `npm install` needed.
 
 ## ⚠️ Responsible Use & Privacy
@@ -38,7 +39,7 @@ See [docs/SECURITY.md](docs/SECURITY.md) for the full security model (Chinese).
 
 ### Option A — Zero-setup portable bundle (Recommended for non-developers)
 
-1. Open **Releases**: https://github.com/wucci/tdl-webui/releases and download `tdl-webui-v0.1.2-win-x64.zip`.
+1. Open **Releases**: https://github.com/wucci/tdl-webui/releases and download `tdl-webui-v0.1.3-win-x64.zip`.
 2. Extract to any folder (avoid admin-only system folders).
 3. Double-click **`start.bat`**. It opens http://127.0.0.1:8787 in your browser automatically.
 

@@ -28,7 +28,7 @@ Web UI 与后端通过同源 JSON 接口通信。默认基地址：`http://127.0
 | POST | `/api/login/terminal` | `{ "proxy"?: string }` | 弹出独立 Windows 命令行窗口执行 `tdl login -T code`（不依赖 winpty）；完成标记出现后自动同步会话副本并刷新状态 |
 | POST | `/api/login/cancel` | `{}` | 取消当前进行中的登录流程（同时会清理本工具启动的终端登录进程树） |
 | POST | `/api/proxy` | `{ "proxy": string }` | 校验并保存代理；留空表示直连。变更时会重启内部串流进程并清空会话缓存 |
-| POST | `/api/proxy/test` | `{ "proxy": string }` | 对代理 host:port 做 TCP 连通性测试（超时 3.5 秒），不发送 Telegram 流量 |
+| POST | `/api/proxy/test` | `{ "proxy": string }` | 对代理做**真实握手测试**（超时 8 秒）：`socks5://` 做方法协商（可选用户名密码认证）+ CONNECT Telegram DC（`149.154.167.51:443`）；`http(s)://` 发送 `CONNECT` 并解析状态码。能识别协议前缀填反、407 认证需求及代理上游连通失败，返回 `{ ok, host, port, ms, note?, error? }` |
 
 ## 会话、导出与预览
 
@@ -44,7 +44,8 @@ Web UI 与后端通过同源 JSON 接口通信。默认基地址：`http://127.0
 | 方法 | 路径 | 请求体 | 说明 |
 | --- | --- | --- | --- |
 | POST | `/api/download` | `{ "src": string, "ids": string[], "dir"?: string, "threads"?: number, "limit"?: number, "delay"?: string, "title"?: string }` | 从已导出清单中筛出 `ids` 生成子集 JSON，串行执行 `tdl dl` |
-| GET | `/api/jobs` | — | 获取任务列表、百分比、速度、完成数、耗时与末尾进度行 |
+| GET | `/api/jobs` | — | 获取任务列表、百分比、速度（取解析速度与磁盘速度较大值）、`waitSec`（距上次真实数据进展秒数）、`err`、`doneCount`、耗时与末尾进度行 |
+| POST | `/api/jobs/resume` | `{ "jobId": number }` | 重试或断点续传已停止/失败的任务（列表子集任务复用 `--skip-same --continue` 参数；链接类任务重新入队）。运行中或清单已丢失返回 `ok:false` |
 | POST | `/api/jobs/stop` | `{ "jobId": number }` | 停止排队中或正在运行的任务 |
 
 ## 自动增量跟进

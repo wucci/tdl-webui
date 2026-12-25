@@ -214,7 +214,7 @@ async function doExportInner(opt) {
   stopExportClock();
   btn.disabled = false;
   btn.textContent = '载入消息';
-  if (!s.ok) toast('媒体串流未启动，预览会失败，但下载不受影响');
+  if (!s.ok) toast('预览服务未启动：' + String(s.error || '').slice(0, 110));
 
   state.src = r.src;
   state.title = r.title;
@@ -304,7 +304,16 @@ function renderMsg(m) {
         setTimeout(() => { img.src = mediaUrl(m) + '&r=' + Date.now(); }, 1200 * tries);
         return;
       }
-      media.innerHTML = '<div class="ph">预览不可用</div>';
+      media.innerHTML = '<div class="ph">预览不可用 · 点击重试</div>';
+      media.querySelector('.ph').style.cursor = 'pointer';
+      media.querySelector('.ph').onclick = async (ev) => {
+        ev.stopPropagation();
+        const ph = media.querySelector('.ph');
+        if (ph) ph.textContent = '重试中…';
+        const rs = await api('/api/serve', { src: state.src }).catch(() => ({ ok: false }));
+        if (rs && rs.ok) { tries = 0; img.src = mediaUrl(m) + '&r=' + Date.now(); media.prepend(img); ph && ph.remove(); }
+        else if (ph) ph.textContent = '预览仍失败：' + String((rs && rs.error) || '服务未就绪').slice(0, 50);
+      };
     };
     media.appendChild(img);
     addMediaHint(media, '点击放大');
@@ -482,7 +491,16 @@ function buildAlbumTile(m) {
         return;
       }
       t.classList.add('broken');
-      t.innerHTML = '<span class="tile-ph">预览不可用</span>';
+      t.innerHTML = '<span class="tile-ph">预览不可用 · 点击重试</span>';
+      const ph = t.querySelector('.tile-ph');
+      ph.style.cursor = 'pointer';
+      ph.onclick = async (ev) => {
+        ev.stopPropagation();
+        ph.textContent = '重试中…';
+        const rs = await api('/api/serve', { src: state.src }).catch(() => ({ ok: false }));
+        if (rs && rs.ok) { tries = 0; t.classList.remove('broken'); t.innerHTML = ''; img.src = mediaUrl(m) + '&r=' + Date.now(); t.prepend(img); }
+        else ph.textContent = '预览仍失败';
+      };
     };
     t.appendChild(img);
   } else {
@@ -636,14 +654,17 @@ function updateJobEl(el, j) {
     const parts = [];
     if (j.count) parts.push('已完成 ' + (j.doneCount || 0) + '/' + j.count + ' 项');
     if (j.speed > 0) parts.push(fmtSize(j.speed) + '/s');
+    else if ((j.waitSec || 0) >= 20) parts.push('等待数据响应 ' + j.waitSec + 's');
     else parts.push('连接中…');
-    if (j.got > 0) parts.push('共 ' + fmtSize(j.got));
+    if (j.got > 0) parts.push('已下 ' + fmtSize(j.got));
     st.textContent = parts.join(' · ');
     st.title = j.cur ? '当前：「' + j.cur + '」文件' : '';
   } else if (j.state === 'finished') {
     st.textContent = '已完成' + (j.added ? ' · 新增 ' + j.added + ' 个文件' : '') + (j.elapsed ? ' · ' + j.elapsed + ' 秒' : '');
   } else if (j.state === 'failed') {
-    st.textContent = '失败 · ' + (j.err || '链接过期或无权限');
+    const why = j.err || (j.tail ? j.tail.slice(-60) : '') || '链接过期或无权限';
+    st.textContent = '失败 · ' + why;
+    st.title = (j.err || '') + (j.tail ? '\n' + j.tail : '');
   } else {
     st.textContent = '已停止 · 可续传' + (j.got ? ' · 已下 ' + fmtSize(j.got) : '');
   }
@@ -658,6 +679,18 @@ function updateJobEl(el, j) {
       b.textContent = '停止';
       b.onclick = async () => { await api('/api/jobs/stop', { jobId: j.id }); toast('已停止，可续传'); };
       act.appendChild(b);
+    } else if (j.state === 'stopped' || j.state === 'failed') {
+      const rb = document.createElement('button');
+      rb.className = 'stop';
+      rb.textContent = j.state === 'stopped' ? '续传' : '重试';
+      rb.onclick = async () => {
+        rb.disabled = true;
+        const r = await api('/api/jobs/resume', { jobId: j.id });
+        rb.disabled = false;
+        if (!r || !r.ok) { toast((r && r.error) || '操作失败'); return; }
+        toast(r.requeued ? '已重新加入下载队列' : (j.state === 'stopped' ? '已继续下载（自动跳过已下文件）' : '已重新发起下载'));
+      };
+      act.appendChild(rb);
     }
   }
 }
@@ -1585,7 +1618,7 @@ async function testProxySetting() {
   btn.textContent = '测试中';
   try {
     const r = await api('/api/proxy/test', { proxy });
-    if (r.ok) setProxyHint('可连接：' + r.host + ':' + r.port + '（' + r.ms + ' ms）。只测了端口连通性，代理账号密码要登录时才能验证', 'ok');
+    if (r.ok) setProxyHint((r.note || '代理可连接') + '：' + r.host + ':' + r.port + '（' + r.ms + ' ms）', 'ok');
     else setProxyHint(r.error || '测试失败', 'err');
   } catch (e) {
     setProxyHint('测试失败：' + e.message, 'err');

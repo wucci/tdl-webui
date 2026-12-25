@@ -79,6 +79,89 @@ function maskProxy(p) {
   return p;
 }
 
+// 真实代理握手测试：不只是 TCP 通不通，而是验证端口协议（socks5 还是 http）并实际经代理连 Telegram DC。
+// 防止把 http://127.0.0.1:1080（仅为格式示例）误填成 socks5:// 时"测试通过"但 tdl 实际连不上。
+function testProxyHandshake(proxy) {
+  const pu = new URL(proxy);
+  const host = pu.hostname.replace(/^\[|\]$/g, '');
+  const port = Number(pu.port);
+  const isSocks = /^socks5h?:$/i.test(pu.protocol);
+  const targetIp = [149, 154, 167, 51]; // Telegram DC 149.154.167.51:443
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    let s = null, done = false, stage = 'connect', acc = Buffer.alloc(0);
+    const finish = (o) => {
+      if (done) return; done = true;
+      try { if (s) s.destroy(); } catch (e) {}
+      resolve(Object.assign({ host, port, ms: Date.now() - t0 }, o));
+    };
+    const sendSocksConnect = () => {
+      stage = 'socks-connect';
+      s.write(Buffer.from([0x05, 0x01, 0x00, 0x01, targetIp[0], targetIp[1], targetIp[2], targetIp[3], 0x01, 0xbb]));
+    };
+    const sendSocksAuthIfNeeded = () => {
+      const u = decodeURIComponent(pu.username || ''), pw = decodeURIComponent(pu.password || '');
+      const ub = Buffer.from(u, 'utf8'), pb = Buffer.from(pw, 'utf8');
+      if (!ub.length || ub.length > 255 || pb.length > 255) return finish({ ok: false, error: 'SOCKS5 账号密码格式无效' });
+      stage = 'socks-auth';
+      s.write(Buffer.concat([Buffer.from([0x01, ub.length]), ub, Buffer.from([pb.length]), pb]));
+    };
+    s = net.connect({ host, port });
+    s.setTimeout(8000);
+    s.once('timeout', () => finish({ ok: false, error: '代理握手超时（8 秒）：端口能通但协议未正确响应（检查 socks5/http 前缀是否填反）' }));
+    s.once('error', (e) => finish({ ok: false, error: '连接失败：' + (e.code || e.message) }));
+    s.once('connect', () => {
+      if (isSocks) {
+        stage = 'socks-greeting';
+        s.write(pu.username ? Buffer.from([0x05, 0x02, 0x00, 0x02]) : Buffer.from([0x05, 0x01, 0x00]));
+      } else {
+        stage = 'http-connect';
+        s.write('CONNECT 149.154.167.51:443 HTTP/1.1\r\nHost: 149.154.167.51:443\r\n\r\n');
+      }
+    });
+    s.on('data', (chunk) => {
+      if (done) return;
+      acc = Buffer.concat([acc, chunk]);
+      if (isSocks) {
+        if (stage === 'socks-greeting' || stage === 'socks-method') {
+          if (acc.length < 2) return;
+          if (acc[0] !== 0x05) return finish({ ok: false, error: '该端口返回的是 HTTP 响应而非 SOCKS5 握手，请把前缀改为 http://' + host + ':' + port });
+          if (acc[1] === 0x00) { acc = acc.slice(2); stage = 'greeted'; return sendSocksConnect(); }
+          if (acc[1] === 0x02) {
+            acc = acc.slice(2);
+            if (pu.username) return sendSocksAuthIfNeeded();
+            return finish({ ok: false, error: '该 SOCKS5 代理要求账号密码认证，请在地址中填写用户名密码' });
+          }
+          return finish({ ok: false, error: 'SOCKS5 认证方式不支持（method=' + acc[1] + '）' });
+        }
+        if (stage === 'socks-auth') {
+          if (acc.length < 2) return;
+          if (acc[1] !== 0x00) return finish({ ok: false, error: 'SOCKS5 账号密码认证失败' });
+          acc = acc.slice(2);
+          return sendSocksConnect();
+        }
+        if (stage === 'socks-connect') {
+          if (acc.length < 5) return;
+          if (acc[0] === 0x48 || acc.toString('latin1', 0, 5) === 'HTTP/') return finish({ ok: false, error: '该端口是 HTTP 代理，请把前缀改为 http://' });
+          if (acc[1] === 0x00) return finish({ ok: true, note: 'SOCKS5 握手通过，已验证可经代理连上 Telegram' });
+          const codes = { 1: '一般失败', 2: '规则禁止', 3: '网络不可达', 4: '主机不可达', 5: '连接被拒', 6: 'TTL 过期' };
+          return finish({ ok: false, error: 'SOCKS5 代理连不上 Telegram（' + (codes[acc[1]] || ('code ' + acc[1])) + '）' });
+        }
+      } else {
+        const head = acc.toString('latin1');
+        if (/^HTTP\//i.test(head)) {
+          const m = /^HTTP\/\S+\s+(\d+)/i.exec(head);
+          const code = m ? Number(m[1]) : 0;
+          if (code >= 200 && code < 300) return finish({ ok: true, note: 'HTTP 代理 CONNECT 通过，已验证可经代理连上 Telegram' });
+          if (code === 407) return finish({ ok: false, error: 'HTTP 代理需要账号密码认证（407），请在地址里填用户名密码' });
+          return finish({ ok: false, error: 'HTTP 代理返回 ' + (head.split('\r\n')[0] || code) + '（协议是 HTTP，但代理未能连上 Telegram）' });
+        }
+        if (acc.length >= 2 && acc[0] === 0x05) return finish({ ok: false, error: '该端口是 SOCKS5 代理，不支持 http://，请把前缀改为 socks5://' });
+      }
+    });
+  });
+}
+
 const MAIN_STORE = process.env.TDL_MAIN_STORE || path.join(os.homedir(), '.tdl', 'data');
 const STORE_ROOT = path.join(ROOT, 'storages');
 const STORES = {
@@ -344,6 +427,9 @@ function attachProgress(job, proc, count) {
   job.curPct = 0;
   job.doneSet = new Set();
   job.progAt = Date.now();
+  job.lastAdvanceAt = Date.now();
+  job._maxCurPct = 0;
+  job._lastCurId = '';
   let buf = '';
   const handle = (raw) => {
     const line = String(raw).replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim();
@@ -354,9 +440,12 @@ function attachProgress(job, proc, count) {
     if (m) {
       const bar = m[1];
       const hash = (bar.match(/#/g) || []).length;
+      const prevPct = job.pct || 0;
       if (bar.length) job.pct = Math.min(100, Math.max(0, (hash / bar.length) * 100));
+      if (job.pct > prevPct) job.lastAdvanceAt = Date.now();
       const sp = /;\s*([\d.]+\s*[KMGT]?B\/s)\s*$/i.exec(m[2]);
-      job.speed = sp ? parseByteRate(sp[1]) : 0;
+      // 总进度条初期只输出耗时（如 [1s]）不带速度段，不能把刚拿到的速度清零
+      if (sp) job.speed = parseByteRate(sp[1]);
       job.progAt = Date.now();
       return;
     }
@@ -365,6 +454,10 @@ function attachProgress(job, proc, count) {
     if (m && !/done!/.test(line)) {
       job.cur = m[1];
       job.curPct = Number(m[2]);
+      const sp = /;\s*([\d.]+\s*[KMGT]?B\/s)\s*$/i.exec(m[3]);
+      if (sp) job.speed = parseByteRate(sp[1]);
+      if (job.cur !== job._lastCurId) { job._lastCurId = job.cur; job._maxCurPct = 0; }
+      if (job.curPct > job._maxCurPct) { job._maxCurPct = job.curPct; job.lastAdvanceAt = Date.now(); }
       job.progAt = Date.now();
       return;
     }
@@ -378,6 +471,7 @@ function attachProgress(job, proc, count) {
         job.cur = '';
         job.curPct = 0;
         job.progAt = Date.now();
+        job.lastAdvanceAt = Date.now();
         job.lines.push('done ' + m[1]);
         if (job.lines.length > 40) job.lines.shift();
       }
@@ -453,14 +547,47 @@ async function ensureServeInner(srcFile, force) {
     state.serve.proc = null;
     await new Promise((r) => setTimeout(r, 400));
   }
-  const args = ['dl', '-f', srcFile, '--serve', '--port', String(SERVE_PORT)];
-  const p = spawn(TDL, gargs(args, 'serve'), { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  p.stdout.on('data', () => {});
-  p.stderr.on('data', () => {});
-  p.on('close', () => { if (state.serve.proc === p) state.serve.proc = null; });
-  state.serve = { proc: p, src: srcFile, base: '' };
-  const ready = await waitServeReady(30000);
-  return ready && !!state.serve.proc;
+  const runOnce = async () => {
+    const args = ['dl', '-f', srcFile, '--serve', '--port', String(SERVE_PORT)];
+    const p = spawn(TDL, gargs(args, 'serve'), { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const errLines = [];
+    let buf = '';
+    p.stdout.on('data', () => {});
+    p.stderr.on('data', (d) => {
+      buf += d.toString();
+      const parts = buf.split(/\r?\n/);
+      buf = parts.pop();
+      for (const line of parts) { if (line.trim()) errLines.push(line); }
+      if (errLines.length > 40) errLines.splice(0, errLines.length - 40);
+    });
+    p.on('close', (code) => {
+      if (state.serve.proc === p) {
+        state.serve.proc = null;
+        state.serve.err = extractDlError(errLines, '预览串流进程退出（code=' + code + '）');
+        console.error('[serve] 预览串流退出 code=' + code + '：' + state.serve.err);
+      }
+    });
+    state.serve = { proc: p, src: srcFile, base: '', err: '' };
+    const ready = await waitServeReady(30000);
+    const ok = ready && !!state.serve.proc;
+    if (!ok && state.serve.proc === p) {
+      state.serve.err = extractDlError(errLines, '预览串流 30 秒内未连上 Telegram（多为代理不通或协议填错）');
+      console.error('[serve] 预览串流未就绪：' + state.serve.err);
+      try { p.kill(); } catch (e) {}
+      state.serve.proc = null;
+    } else if (ok) {
+      state.serve.err = '';
+    }
+    return ok;
+  };
+  let ok = await runOnce();
+  // 预览失败多为 serve 副本缺少会话 access_hash 缓存：预热 peers 后自动再试一次
+  if (!ok && state.serve.src === srcFile) {
+    console.log('[serve] 首次启动失败，预热 serve 会话缓存后重试…');
+    await warmPeers('serve', 90000);
+    if (state.serve.src === srcFile && !state.serve.proc) ok = await runOnce();
+  }
+  return ok;
 }
 
 // 支持三种形式：bytes=a-b（闭区间）、bytes=a-（开放）、bytes=-N（后缀）。
@@ -676,38 +803,61 @@ async function pumpUrlQueue() {
   const job = { id: jid, name: '自动存 · ' + shortName, state: 'queued', total: 0, got: 0, done: 0, dir, lines: [], proc: null, url, kind: 'url', count: 1, pct: 0, speed: 0, diskSpeed: 0 };
   state.jobs.set(jid, job);
   await acquireDl();
-  job.state = 'running';
-  job.runStart = Date.now();
-  const proc = spawn(TDL, gargs(['dl', '-u', url, '-d', dir, '-t', '4', '-l', '2', '--delay', '1s', '--skip-same', '--takeout', '--continue'], 'dl'), { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  job.proc = proc;
-  attachProgress(job, proc, 1);
-  proc.on('close', (code) => {
+  let curProc = null;
+  const finishJob = () => {
     job.done = 1;
-    job.state = code === 0 ? 'finished' : 'failed';
     job.elapsedMs = Date.now() - job.runStart;
     job.speed = 0;
     if (job.state === 'finished') job.pct = 100;
-    job.got = diskUsage(dir);
     job.added = addLibraryDir(dir, url);
     releaseDl();
     watch.running = false;
     setTimeout(pumpUrlQueue, 400);
-  });
-
-  let lastGot = -1, lastLines = 0, stall = 0;
-  const tick = setInterval(() => {
-    job.got = diskUsage(dir);
-    if (job.lines.length === lastLines && job.progAt && Date.now() - job.progAt > 15000) {
-      stall += 5;
-      if (stall >= 120 && !job.done) {
-        try { proc.kill(); } catch (e) {}
-        job.err = '长时间无进展，已自动终止';
+  };
+  const runUrlProc = () => {
+    job.state = 'running';
+    job.runStart = Date.now();
+    job.base = diskUsage(dir);
+    const proc = spawn(TDL, gargs(['dl', '-u', url, '-d', dir, '-t', '4', '-l', '2', '--delay', '1s', '--skip-same', '--continue'], 'dl'), { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    curProc = proc;
+    job.proc = proc;
+    attachProgress(job, proc, 1);
+    proc.on('close', async (code) => {
+      if (job.stopped || code === 0) {
+        job.state = job.stopped && code !== 0 ? 'stopped' : (code === 0 ? 'finished' : 'stopped');
+        job.got = Math.max(0, diskUsage(dir) - job.base);
+        return finishJob();
       }
-    } else {
-      stall = 0;
-      lastLines = job.lines.length;
+      const reason = extractDlError(job.lines, '退出码 ' + code);
+      const peerMiss = /failed to get result from|CHAT_ID_INVALID|PEER_ID_INVALID|CHANNEL_INVALID|USER_ID_INVALID|input peer/i.test(reason);
+      if (peerMiss && !job.peerWarmed) {
+        job.peerWarmed = true;
+        job.lines.push('正在刷新下载会话缓存并自动重试…');
+        console.log('[dl] url job ' + job.id + ' 会话缓存未命中，预热 dl 副本后重试');
+        await warmPeers('dl', 90000);
+        if (!job.stopped) return runUrlProc();
+        job.state = 'stopped';
+        job.got = Math.max(0, diskUsage(dir) - job.base);
+        return finishJob();
+      }
+      job.state = 'failed';
+      job.err = job.err || reason;
+      console.error('[dl] url job ' + job.id + ' failed: ' + reason);
+      job.got = Math.max(0, diskUsage(dir) - job.base);
+      finishJob();
+    });
+  };
+  runUrlProc();
+
+  const tick = setInterval(() => {
+    if (job.done) { clearInterval(tick); return; }
+    job.got = Math.max(0, diskUsage(dir) - (job.base || 0));
+    // 用 lastAdvanceAt（真实字节/进度前进时刻）判断卡死；进度条 0B 空转重绘不算进展
+    const idleMs = Date.now() - (job.lastAdvanceAt || job.runStart || Date.now());
+    if (idleMs > 120000 && !job.err && !job.stopped) {
+      job.err = '120 秒无下载数据，已自动终止（可点重试续传）';
+      try { if (curProc) curProc.kill(); } catch (e) {}
     }
-    if (job.done) clearInterval(tick);
   }, 5000);
 }
 
@@ -755,7 +905,9 @@ function startDownloadJob(item, ids, o) {
 
   const dir = String(o.dir || DEFAULT_DOWNLOAD_DIR);
   fs.mkdirSync(dir, { recursive: true });
-  const args = ['dl', '-f', subFile, '-d', dir, '-t', String(Number(o.threads) || 4), '-l', String(Number(o.limit) || 2), '--delay', String(o.delay || '1s'), '--skip-same', '--takeout', '--continue'];
+  // 不传 --takeout：tdl 官方默认关闭。实测新登录会话开启 takeout 后会在 0B 卡死数分钟，
+  // 普通下载秒下且预览 --serve 同样不走 takeout。
+  const args = ['dl', '-f', subFile, '-d', dir, '-t', String(Number(o.threads) || 4), '-l', String(Number(o.limit) || 2), '--delay', String(o.delay || '1s'), '--skip-same', '--continue'];
 
   const total = item.norms.filter((m) => idset.has(String(m.id))).reduce((a, m) => a + (m.size || 0), 0);
   const job = {
@@ -763,8 +915,51 @@ function startDownloadJob(item, ids, o) {
     lines: [], proc: null, started: Date.now(), jobIds: subsetArr.map((m) => String(pick(m, 'id', 'ID', 'MessageID', 'messageId'))),
     base: -1, count: subsetArr.length, pct: 0, speed: 0, diskSpeed: 0, doneCount: 0, doneBytes: 0,
   };
+  job.subFile = subFile;
+  job.dlArgs = args; // 保留参数供「续传 / 重试」复用，配合 --skip-same --continue 自动断点续传
   state.jobs.set(jid, job);
+  launchDownloadProc(job, args);
 
+  return { jobId: jid, total, dir };
+}
+
+// 从 tdl stderr 尾部提取真实错误原因（去掉 github.com/...(*Client).Run 调用栈包装）
+function extractDlError(lines, fallback) {
+  const clean = (s) => String(s).replace(/^(?:-\s+|Error:\s*)+/i, '').trim().slice(0, 220);
+  const list = (lines || []).map((s) => String(s).replace(/\s+/g, ' ').trim()).filter(Boolean);
+  for (let i = list.length - 1; i >= 0; i--) {
+    const idx = list[i].lastIndexOf(' - ');
+    if (idx >= 0 && list[i].slice(idx + 3).trim().length > 2) return clean(list[i].slice(idx + 3));
+  }
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (/error|fail|denied|timeout|refused|unauthorized/i.test(list[i])) return clean(list[i]);
+  }
+  if (list.length) return clean(list[list.length - 1]);
+  return fallback || '下载进程异常退出';
+}
+
+// 在指定副本（dl / serve）上跑一次 chat ls，把会话列表里的 access_hash 写入该副本的 session kv。
+// webui 平时 chat ls / 导出全走 query 副本，dl 和 serve 副本常常只有登录 key、没有 peer 缓存，
+// 导致下载/预览按裸数字 ID 解析会话时报 failed to get result from / CHAT_ID_INVALID。
+function warmPeers(role, timeoutMs) {
+  return new Promise((resolve) => {
+    let p;
+    try { p = spawn(TDL, gargs(['chat', 'ls'], role), { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] }); }
+    catch (e) { return resolve(false); }
+    let err = '';
+    p.stderr.on('data', (d) => { err = (err + d.toString()).slice(-6000); });
+    const timer = setTimeout(() => { try { p.kill(); } catch (e) {} }, timeoutMs || 90000);
+    p.on('error', () => { clearTimeout(timer); resolve(false); });
+    p.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) console.error('[peers] ' + role + ' 会话缓存预热失败: ' + extractDlError(err.split(/\r?\n/), 'code=' + code));
+      resolve(code === 0);
+    });
+  });
+}
+
+function launchDownloadProc(job, args) {
+  const dir = job.dir;
   // 进度按「本次任务新增的字节」算。直接 diskUsage(dir) 是整个存档目录的总量，
   // 连同历史文件一起算进来会虚高，而且多任务并存时互相串数。
   // 百分比和速度优先用 tdl 进度条解析出的值（导出 JSON 没有文件大小），
@@ -774,6 +969,23 @@ function startDownloadJob(item, ids, o) {
     if (job.done) { clearInterval(tick); return; }
     const g = job.base >= 0 ? Math.max(0, diskUsage(dir) - job.base) : 0;
     job.got = g;
+    if (g > (job.maxGot || 0)) { job.maxGot = g; job.lastAdvanceAt = Date.now(); }
+    // 卡死自愈：运行中连续 90 秒真实数据零进展（排除进度条 0B 重绘），先自动重连一次，再卡则明确报错
+    if (job.state === 'running' && !job.stopped && !job.internalRestart && job.proc && job.proc.exitCode === null) {
+      const idleMs = Date.now() - (job.lastAdvanceAt || job.runStart || Date.now());
+      if (idleMs > 90000) {
+        if (!job.stallRetried) {
+          job.stallRetried = true;
+          job.internalRestart = true;
+          job.lines.push('90 秒无下载数据，自动断开重连中…');
+          console.log('[dl] job ' + job.id + ' 90 秒无数据进展，自动断开重连');
+          try { job.proc.kill(); } catch (e) {}
+        } else {
+          job.failReason = '下载长时间无数据（自动重连后仍无进展）。请检查代理稳定性，或确认该聊天是否限制下载';
+          try { job.proc.kill(); } catch (e) {}
+        }
+      }
+    }
     const now = Date.now();
     if (lastT) {
       const dt = (now - lastT) / 1000;
@@ -789,6 +1001,61 @@ function startDownloadJob(item, ids, o) {
     }
   }, 1000);
 
+  const startProc = () => {
+    job.state = 'running';
+    job.runStart = Date.now();
+    job.lastAdvanceAt = Date.now();
+    job.maxGot = 0;
+    job.base = diskUsage(dir);
+    lastGot = 0;
+    lastT = 0;
+    const proc = spawn(TDL, gargs(args, 'dl'), { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    job.proc = proc;
+    attachProgress(job, proc, job.count);
+    proc.on('close', async (code) => {
+      if (job.internalRestart && !job.stopped) {
+        job.internalRestart = false;
+        startProc();
+        return;
+      }
+      job.internalRestart = false;
+      if (!job.stopped && code !== 0 && !job.failReason) {
+        const reason = extractDlError(job.lines, '退出码 ' + code);
+        const peerMiss = /failed to get result from|CHAT_ID_INVALID|PEER_ID_INVALID|CHANNEL_INVALID|USER_ID_INVALID|input peer/i.test(reason);
+        if (peerMiss && !job.peerWarmed) {
+          job.peerWarmed = true;
+          job.lines.push('正在刷新下载会话缓存并自动重试…');
+          console.log('[dl] job ' + job.id + ' 会话 ID 缓存未命中，预热 dl 副本后自动重试');
+          await warmPeers('dl', 90000);
+          if (!job.stopped) { startProc(); return; }
+          job.done = 1;
+          job.state = 'stopped';
+          releaseDl();
+          return;
+        }
+      }
+      job.done = 1;
+      if (job.stopped) {
+        job.state = 'stopped';
+      } else if (code === 0) {
+        job.state = 'finished';
+        job.pct = 100;
+        job.err = '';
+      } else {
+        job.state = 'failed';
+        const reason = job.failReason || extractDlError(job.lines, '退出码 ' + code);
+        job.err = reason;
+        console.error('[dl] job ' + job.id + ' failed: ' + job.err);
+      }
+      job.elapsedMs = Date.now() - job.runStart;
+      job.got = Math.max(0, diskUsage(dir) - job.base);
+      job.speed = 0;
+      job.diskSpeed = 0;
+      job.added = addLibraryDir(dir, '');
+      releaseDl();
+    });
+  };
+
   acquireDl().then(() => {
     if (job.stopped) {
       job.done = 1;
@@ -796,28 +1063,8 @@ function startDownloadJob(item, ids, o) {
       releaseDl();
       return;
     }
-    job.state = 'running';
-    job.runStart = Date.now();
-    job.base = diskUsage(dir);
-    lastGot = 0;
-    lastT = 0;
-    const proc = spawn(TDL, gargs(args, 'dl'), { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    job.proc = proc;
-    attachProgress(job, proc, subsetArr.length);
-    proc.on('close', (code) => {
-      job.done = 1;
-      job.state = code === 0 ? 'finished' : 'stopped';
-      job.elapsedMs = Date.now() - job.runStart;
-      job.got = Math.max(0, diskUsage(dir) - job.base);
-      job.speed = 0;
-      job.diskSpeed = 0;
-      if (job.state === 'finished') job.pct = 100;
-      job.added = addLibraryDir(dir, '');
-      releaseDl();
-    });
+    startProc();
   });
-
-  return { jobId: jid, total, dir };
 }
 
 /* ---------- 自动增量跟进 ---------- */
@@ -1100,6 +1347,14 @@ async function finishLoginSuccess() {
   login.seq++;
   pushLoginEvent('ok', '登录成功：' + login.account);
   console.log('[login] success ' + login.account + ' proxy=' + (maskProxy(login.proxy) || '(direct)'));
+  // 新登录主库只有 auth key、缺 peers access_hash 缓存：后台给 dl / serve 副本各预热一次，避免首次下载/预览踩 peer 解析失败
+  setTimeout(async () => {
+    try {
+      await acquireDl();
+      try { await warmPeers('dl', 90000); } finally { releaseDl(); }
+      await warmPeers('serve', 90000);
+    } catch (e) { console.error('[peers] 登录后预热异常: ' + e.message); }
+  }, 2000);
 }
 
 function loginOnClose(p, code, signal) {
@@ -1425,22 +1680,8 @@ const server = http.createServer(async (req, res) => {
       const proxy = normalizeProxy(b.proxy);
       if (proxy === null) return json(res, 200, { ok: false, error: '代理格式不对，应类似 socks5://127.0.0.1:1080' });
       if (!proxy) return json(res, 200, { ok: false, error: '没有填写代理（留空表示直连，不需要测试代理）' });
-      let pu;
-      try { pu = new URL(proxy); } catch (e) { return json(res, 200, { ok: false, error: '代理地址解析失败' }); }
-      const host = pu.hostname.replace(/^\[|\]$/g, '');
-      const port = Number(pu.port);
-      const t0 = Date.now();
-      const r = await new Promise((resolve) => {
-        let done = false;
-        let s = null;
-        const finish = (o) => { if (done) return; done = true; try { if (s) s.destroy(); } catch (e) {} resolve(o); };
-        s = net.connect({ host, port });
-        s.setTimeout(3500);
-        s.once('connect', () => finish({ ok: true, ms: Date.now() - t0, host, port }));
-        s.once('timeout', () => finish({ ok: false, error: '连接超时（3.5 秒）：' + host + ':' + port + ' 没有响应' }));
-        s.once('error', (e) => finish({ ok: false, error: '连接失败：' + (e.code || e.message) }));
-      });
-      return json(res, 200, r);
+      try { return json(res, 200, await testProxyHandshake(proxy)); }
+      catch (e) { return json(res, 200, { ok: false, error: '代理地址解析失败' }); }
     }
 
     if (p === '/api/chats') {
@@ -1513,7 +1754,7 @@ const server = http.createServer(async (req, res) => {
       const item = state.exports.get(key);
       if (!item) return json(res, 404, { ok: false, error: '先载入该会话的消息' });
       const ok = await ensureServe(item.file, !!b.force);
-      return json(res, 200, { ok, port: SERVE_PORT });
+      return json(res, 200, { ok, port: SERVE_PORT, error: ok ? '' : (state.serve.err || '预览串流启动失败') });
     }
 
     if (p === '/api/download' && req.method === 'POST') {
@@ -1600,7 +1841,8 @@ const server = http.createServer(async (req, res) => {
           if (j.state === 'finished') pct = 100;
           else if (j.state === 'queued') pct = 0;
           else if (j.total > 0) pct = Math.min(100, (j.got / j.total) * 100);
-          const speed = j.state === 'running' ? Math.round(j.speed || j.diskSpeed || 0) : 0;
+          const speed = j.state === 'running' ? Math.round(Math.max(j.speed || 0, j.diskSpeed || 0)) : 0;
+          const waitSec = j.state === 'running' ? Math.max(0, Math.floor((Date.now() - (j.lastAdvanceAt || j.runStart || Date.now())) / 1000)) : 0;
           const elapsed = j.elapsedMs != null ? j.elapsedMs : (j.runStart ? Date.now() - j.runStart : 0);
           return {
             id: j.id, name: j.name, state: j.state, total: j.total, got: j.got || 0, done: j.done, dir: j.dir,
@@ -1610,11 +1852,34 @@ const server = http.createServer(async (req, res) => {
             count: j.count || 0,
             doneCount: j.doneCount || 0,
             cur: j.cur || '',
+            waitSec,
             elapsed: Math.round((elapsed || 0) / 1000),
             tail: (j.lines || []).slice(-3).join(' ').replace(/\s+/g, ' ').slice(-200),
           };
         }),
       });
+    }
+
+    if (p === '/api/jobs/resume' && req.method === 'POST') {
+      const b = await readBody(req);
+      const j = state.jobs.get(Number(b.jobId));
+      if (!j) return json(res, 200, { ok: false, error: '任务不存在（可能已重启服务，请重新勾选下载）' });
+      if (j.state === 'running' || j.state === 'queued') return json(res, 200, { ok: false, error: '任务正在运行中' });
+      if (j.subFile && Array.isArray(j.dlArgs)) {
+        if (!fs.existsSync(j.subFile)) return json(res, 200, { ok: false, error: '下载清单文件已丢失，请回到会话重新勾选下载' });
+        j.done = 0; j.stopped = 0; j.state = 'queued'; j.err = ''; j.lines = [];
+        j.got = 0; j.pct = 0; j.base = -1; j.added = 0; j.elapsedMs = 0;
+        j.stallRetried = false; j.failReason = ''; j.internalRestart = false;
+        launchDownloadProc(j, j.dlArgs.filter((a) => a !== '--takeout'));
+        return json(res, 200, { ok: true });
+      }
+      if (j.kind === 'url' && j.url) {
+        watch.seen.delete(j.url);
+        const ok = enqueueUrl(j.url);
+        if (ok) state.jobs.delete(j.id);
+        return json(res, 200, ok ? { ok: true, requeued: true } : { ok: false, error: '未能重新加入队列' });
+      }
+      return json(res, 200, { ok: false, error: '该任务不支持一键续传，请重新发起下载' });
     }
 
     if (p === '/api/jobs/stop' && req.method === 'POST') {
@@ -1765,6 +2030,13 @@ server.listen(PORT, '127.0.0.1', () => {
   // 让用户点第一个会话时白等几十秒。登录状态由 /api/chats 顺带确认。
 });
 
+// 进程退出（含直接关闭黑窗口）时同步清理子进程，避免残留孤儿 tdl 锁住 session 副本或占用 8081 端口
+process.on('exit', () => {
+  const killP = (p) => { try { if (p && p.exitCode === null) p.kill(); } catch (e) {} };
+  killP(state.serve.proc);
+  killP(watch.proc);
+  for (const j of state.jobs.values()) killP(j.proc);
+});
 process.on('SIGINT', () => {
   if (state.serve.proc) { try { state.serve.proc.kill(); } catch (e) {} }
   if (watch.proc) { try { watch.proc.kill(); } catch (e) {} }

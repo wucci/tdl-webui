@@ -75,6 +75,7 @@ TDL_PATH=/path/to/tdl TDL_PROXY="" PORT=8787 node server.js
 - 允许协议：`socks5`、`socks5h`、`http`、`https`（大小写不敏感）。
 - 必须带主机名和端口，例如 `socks5://127.0.0.1:1080`（**1080 仅为通用示例端口**，请改成你代理软件实际监听的端口）。
 - 留空字符串 `""` 表示直连，不使用 `--proxy`。
+- 「测试」按钮现在执行真实协议握手（SOCKS5 方法协商 / HTTP CONNECT 到 Telegram DC `149.154.167.51:443`），可识别协议前缀填反（`http://` vs `socks5://`）、407 认证失败以及代理上游无法连通 Telegram 的情况。测试只与代理做握手并请求 CONNECT 到 Telegram DC 的 IP:443，不会发送你的手机号、Telegram 验证码或 2FA 密码（如果代理 URL 里填了用户名密码，会仅用于向代理本身做认证）。
 - 修改代理后：
   - 立即写入 `data/settings.json`；
   - 对后续会话列表查询、导出、下载和网页登录生效；
